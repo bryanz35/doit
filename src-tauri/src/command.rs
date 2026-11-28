@@ -58,6 +58,33 @@ pub fn set_task_deps(db: State<'_, Db>, id: String, depends_on: Vec<String>) -> 
     tasks::set_task_deps(&mut conn, &id, &depends_on)
 }
 #[tauri::command]
+pub fn move_task(db: State<'_, Db>, id: String, anchor_id: String, after: bool) -> Result<Task> {
+    let mut conn = lock(&db)?;
+    tasks::move_task(&mut conn, &id, &anchor_id, after)
+}
+
+#[tauri::command]
+pub fn list_lists(db: State<'_, Db>) -> Result<Vec<String>> {
+    let conn = lock(&db)?;
+    tasks::list_lists(&conn)
+}
+#[tauri::command]
+pub fn create_list(db: State<'_, Db>, name: String) -> Result<String> {
+    let conn = lock(&db)?;
+    tasks::create_list(&conn, &name)
+}
+#[tauri::command]
+pub fn rename_list(db: State<'_, Db>, name: String, to: String) -> Result<String> {
+    let conn = lock(&db)?;
+    tasks::rename_list(&conn, &name, &to)
+}
+#[tauri::command]
+pub fn delete_list(db: State<'_, Db>, name: String) -> Result<()> {
+    let conn = lock(&db)?;
+    tasks::delete_list(&conn, &name)
+}
+
+#[tauri::command]
 pub fn add_block(
     db: State<'_, Db>,
     task_id: String,

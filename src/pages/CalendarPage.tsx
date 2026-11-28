@@ -24,7 +24,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useApp } from "../data/store";
 import { useClock } from "../data/clock";
 import type { Task, TaskBlock } from "../types";
-import { addDays, atMinutes, clockOf, localDate } from "../data/instants";
+import { addDays, addMonths, atMinutes, clockOf, localDate, parseIso, startOfWeek } from "../data/instants";
 import { MINUTES_PER_DAY, segmentsByDate, type Segment } from "../data/blocks";
 import { listColor } from "../data/scope";
 import { Kbd, Segmented, formatMinutes } from "../components/primitives";
@@ -250,26 +250,6 @@ function useRangeSlide(surface: RefObject<HTMLElement | null>, anchor: string) {
 // Everything is a local YYYY-MM-DD string, the shape the `due` column stores.
 // Dates are built with the (y, m, d) constructor so no UTC conversion sneaks in.
 // Block instants are UTC and convert through src/data/instants.ts.
-
-function parseIso(iso: string): Date {
-  const [y, m, d] = iso.split("-").map(Number);
-  return new Date(y, m - 1, d);
-}
-
-/** Same day-of-month in another month, clamped so 31 Jan + 1 month is 28/29 Feb. */
-function addMonths(iso: string, months: number): string {
-  const date = parseIso(iso);
-  const target = new Date(date.getFullYear(), date.getMonth() + months, 1);
-  const lastDay = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
-  target.setDate(Math.min(date.getDate(), lastDay));
-  return localDate(target);
-}
-
-/** Monday of the week containing `iso`. */
-function startOfWeek(iso: string): string {
-  const offset = (parseIso(iso).getDay() + 6) % 7; // Sunday is 0 in JS
-  return addDays(iso, -offset);
-}
 
 function weekOf(iso: string): string[] {
   const monday = startOfWeek(iso);

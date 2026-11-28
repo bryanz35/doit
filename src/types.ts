@@ -136,14 +136,15 @@ export interface TaskListSummary {
   count: number;
 }
 
-/** Partial update sent to the `update_task` command. Every key is optional and
- *  an absent key means "leave this column alone" — mirrors `TaskPatch` in
- *  src-tauri/src/model.rs, including its limitation: there is no way to clear a
- *  field back to null. */
+/** Partial update sent to the `update_task` command — mirrors `TaskPatch` in
+ *  src-tauri/src/model.rs. An absent key leaves the column alone; `null` clears
+ *  a nullable one. `list` names a list (created if new); `null` is Inbox. */
 export interface TaskPatch {
   title?: string;
-  notes?: string;
   status?: TaskStatus;
-  due?: string;
-  estimateMinutes?: number;
+  notes?: string | null;
+  due?: string | null;
+  estimateMinutes?: number | null;
+  pomodoros?: number | null;
+  list?: string | null;
 }

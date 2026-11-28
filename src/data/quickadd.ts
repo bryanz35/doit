@@ -31,7 +31,7 @@ export interface QuickAdd {
 }
 
 /** `@…` → an ISO date, `null` for someday, `undefined` when unrecognised. */
-function parseDue(word: string, today: string): string | null | undefined {
+export function parseDue(word: string, today: string): string | null | undefined {
   const value = word.toLowerCase();
   if (value === "today" || value === "td") return today;
   if (value === "tomorrow" || value === "tmr" || value == "tmrw") return addDays(today, 1);
@@ -54,7 +54,7 @@ function parseDue(word: string, today: string): string | null | undefined {
 }
 
 /** `=1h30m` / `=90` → minutes. */
-function parseEstimate(word: string): number | undefined {
+export function parseEstimate(word: string): number | undefined {
   const value = word.toLowerCase();
   if (/^\d+$/.test(value)) return Number(value) || undefined;
   const parts = /^(?:(\d+)h)?(?:(\d+)m?)?$/.exec(value);

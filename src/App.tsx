@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { AppProvider, useApp } from "./data/store";
 import { Rail, NAV_ITEMS } from "./components/Rail";
 import { CommandPalette } from "./components/CommandPalette";
+import { Kbd } from "./components/primitives";
 import { TasksPage } from "./pages/TasksPage";
 import { CalendarPage } from "./pages/CalendarPage";
 import { FocusPage } from "./pages/FocusPage";
@@ -22,7 +23,7 @@ function Shell() {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const el = event.target as HTMLElement | null;
-      const typing = el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA");
+      const typing = el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT");
 
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
@@ -70,6 +71,23 @@ function Shell() {
         {page === "settings" && <SettingsPage />}
       </main>
       <CommandPalette />
+      <UndoToast />
+    </div>
+  );
+}
+
+/** "Deleted … · Undo" while a delete can still be taken back. `u` is the task
+ *  list's vim key for the same thing. */
+function UndoToast() {
+  const { toast, undo, page } = useApp();
+  if (!toast) return null;
+  return (
+    <div className="dt-float app-toast" role="status">
+      {toast.message}
+      <button type="button" className="dt-btn dt-btn-plain" onClick={undo}>
+        Undo
+      </button>
+      {page === "tasks" && <Kbd>u</Kbd>}
     </div>
   );
 }

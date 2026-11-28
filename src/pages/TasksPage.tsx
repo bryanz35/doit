@@ -4,10 +4,10 @@
  *  striped table; the inbox-zero state renders when the scope and filter yield
  *  nothing. */
 
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useApp } from "../data/store";
 import type { Task } from "../types";
-import { inScope, listColor, scopeColor, scopeTitle } from "../data/scope";
+import { INBOX, inScope, listColor, scopeColor, scopeTitle } from "../data/scope";
 import { localDate } from "../data/instants";
 import { CheckBox, Kbd, MOD_KEY, Segmented, dueLabel, formatMinutes } from "../components/primitives";
 import { AddTaskButton, AddTaskRow } from "../components/AddTaskRow";
@@ -18,6 +18,8 @@ import { parseListKeys, type ListCommand } from "../data/vimlist";
 import { CheckIcon, InfoIcon, PlusIcon } from "../components/icons";
 
 const FILTERS = ["Open", "Done", "All"] as const;
+/** How far a press travels before it is a drag rather than a click. */
+const MOVE_THRESHOLD_PX = 4;
 const LAYOUTS = ["List", "Table"] as const;
 
 type Filter = (typeof FILTERS)[number];
@@ -57,7 +59,11 @@ export function TasksPage() {
     setScope,
     setPage,
     taskById,
-    deleteTask,
+    updateTask,
+    deleteTasks,
+    moveTask,
+    undo,
+    deleteList,
   } = useApp();
   const [filter, setFilter] = useState<Filter>("Open");
   const [layout, setLayout] = useState<Layout>("List");
@@ -67,6 +73,16 @@ export function TasksPage() {
   /** Set when `o`/`O` opened the compose row, placed beside the anchor task
    *  when it is on screen. Null for the plain `N` row. */
   const [composeAt, setComposeAt] = useState<{ anchorId?: string; where: "above" | "below" } | null>(null);
+  /** A row being dragged within its section, and where it would land. */
+  const [drag, setDrag] = useState<{
+    id: string;
+    section: string;
+    x: number;
+    y: number;
+    moved: boolean;
+    drop: { id: string; after: boolean } | null;
+  } | null>(null);
+  const justDragged = useRef(false);
   const pendingKeys = useRef<string[]>([]);
   // The list's cursor outlives the selection: Esc closes the detail by
   // clearing it, and the next `j` carries on from here.
@@ -186,9 +202,25 @@ export function TasksPage() {
             : span === "last" ? last
             : here;
           selectTask((ordered[to + 1] ?? ordered[from - 1])?.id ?? null);
-          for (const task of ordered.slice(from, to + 1)) deleteTask(task.id);
+          deleteTasks(ordered.slice(from, to + 1).map((task) => task.id));
           break;
         }
+        // Manual order is only meaningful inside a section — the sections
+        // themselves come from due dates — so J/K stop at its ends.
+        case "shift": {
+          if (!shown) break;
+          const section = [groups.overdue, groups.today, groups.later, groups.done].find((g) =>
+            g.includes(shown),
+          );
+          if (!section) break;
+          const here = section.indexOf(shown);
+          const to = Math.max(0, Math.min(section.length - 1, here + command.by));
+          if (to !== here) moveTask(shown.id, section[to].id, command.by > 0);
+          break;
+        }
+        case "undo":
+          undo();
+          break;
         case "toggle": {
           if (!shown) break;
           const here = ordered.indexOf(shown);
@@ -205,7 +237,7 @@ export function TasksPage() {
 
     const onKey = (event: KeyboardEvent) => {
       const el = event.target as HTMLElement | null;
-      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA")) return;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT")) return;
       if (paletteOpen || !loaded || event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.key === "Escape") {
         // Drop a half-typed count, and let the shell close whatever is open.
@@ -225,11 +257,14 @@ export function TasksPage() {
     return () => window.removeEventListener("keydown", onKey);
   }, [
     ordered,
+    groups,
     selected,
     selectedTaskId,
     selectTask,
     toggleTask,
-    deleteTask,
+    deleteTasks,
+    moveTask,
+    undo,
     paletteOpen,
     loaded,
     setPage,
@@ -244,27 +279,96 @@ export function TasksPage() {
       ?.scrollIntoView({ block: "nearest" });
   }, [selectedTaskId]);
 
-  const composeRow = (beside?: Task) =>
-    composeAt ? (
+  const composeRow = (beside?: Task) => {
+    if (!composeAt) return <AddTaskRow />;
+    const at = beside ?? anchor;
+    return (
       <AddTaskRow
         vim
-        anchor={beside ?? anchor}
-        onCreated={(task) => setComposeAt({ anchorId: task.id, where: "below" })}
+        anchor={at}
+        onCreated={(task) => {
+          // It inherited the anchor's date and list, so it is in the anchor's
+          // section; put it right beside it. A done anchor's section is not
+          // the new task's, so there is nothing to sit beside.
+          if (at && at.status !== "done") moveTask(task.id, at.id, composeAt.where === "below");
+          setComposeAt({ anchorId: task.id, where: "below" });
+        }}
       />
-    ) : (
-      <AddTaskRow />
     );
+  };
   // The default spot for the compose row, unless it is open beside its anchor.
   const composeSlot = composeOpen ? !anchorShown && composeRow() : <AddTaskButton />;
 
   const titleOf = (task: Task, className?: string) =>
     editing?.id === task.id ? (
-      <TitleEditor task={task} at={editing.at} onDone={() => setEditing(null)} />
+      <TitleEditor
+        value={task.title}
+        label={`Title of ${task.title}`}
+        className="row-title-input"
+        at={editing.at}
+        onSave={(title) => updateTask(task.id, { title })}
+        onDone={() => setEditing(null)}
+      />
     ) : (
       <span className={className}>{task.title}</span>
     );
 
-  const renderRow = (task: Task) => {
+  // Reordering by drag: pointer events, per src/CLAUDE.md, with one moveTask on
+  // release. A row can land only beside another row of its own section.
+  // shortcut: no auto-scroll near the list's edges; add it if lists outgrow the pane.
+  const startDrag = (event: ReactPointerEvent<HTMLElement>, task: Task, section: string) => {
+    justDragged.current = false; // a click that never came must not eat this one
+    // Touch scrolls the list instead; the checkbox, info button and title field
+    // keep their own presses.
+    if (event.button !== 0 || event.pointerType === "touch") return;
+    if ((event.target as Element).closest("button, input, textarea, select")) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setDrag({ id: task.id, section, x: event.clientX, y: event.clientY, moved: false, drop: null });
+  };
+
+  const moveDrag = (event: ReactPointerEvent) => {
+    if (!drag) return;
+    const moved =
+      drag.moved || Math.hypot(event.clientX - drag.x, event.clientY - drag.y) > MOVE_THRESHOLD_PX;
+    let drop: { id: string; after: boolean } | null = null;
+    // The captured row is under the pointer while it is over itself, so look
+    // through it for the first other row.
+    for (const el of moved ? document.elementsFromPoint(event.clientX, event.clientY) : []) {
+      const row = (el as HTMLElement).closest?.<HTMLElement>("[data-task-id]");
+      if (!row || row.dataset.taskId === drag.id) continue;
+      if (row.dataset.section === drag.section) {
+        const rect = row.getBoundingClientRect();
+        drop = { id: row.dataset.taskId!, after: event.clientY > rect.top + rect.height / 2 };
+      }
+      break;
+    }
+    setDrag((current) =>
+      current &&
+      (current.moved !== moved || current.drop?.id !== drop?.id || current.drop?.after !== drop?.after)
+        ? { ...current, moved, drop }
+        : current,
+    );
+  };
+
+  const endDrag = () => {
+    if (!drag) return;
+    setDrag(null);
+    if (!drag.moved) return; // a press that never travelled is a click on the row
+    justDragged.current = true;
+    if (drag.drop) moveTask(drag.id, drag.drop.id, drag.drop.after);
+  };
+
+  const dropClass = (task: Task) =>
+    drag?.moved && drag.drop?.id === task.id
+      ? drag.drop.after
+        ? " task-drop-after"
+        : " task-drop-before"
+      : drag?.moved && drag.id === task.id
+        ? " task-dragging"
+        : "";
+
+  const renderRow = (task: Task, section: string) => {
     const overdue = task.status !== "done" && task.due !== undefined && task.due < today;
     const meta = [
       task.due && task.status !== "done" ? (
@@ -283,10 +387,18 @@ export function TasksPage() {
       <div
         key={task.id}
         data-task-id={task.id}
-        className={task.status === "done" ? "dt-row dt-row-done" : "dt-row"}
+        data-section={section}
+        className={(task.status === "done" ? "dt-row dt-row-done" : "dt-row") + dropClass(task)}
         data-color={listColor(task.list)}
         aria-selected={task.id === selectedTaskId}
-        onClick={() => selectTask(task.id)}
+        onClick={() => {
+          if (justDragged.current) justDragged.current = false;
+          else selectTask(task.id);
+        }}
+        onPointerDown={(event) => startDrag(event, task, section)}
+        onPointerMove={moveDrag}
+        onPointerUp={endDrag}
+        onPointerCancel={() => setDrag(null)}
         /* Selecting with the mouse must not park DOM focus on the row: the next
            keybind would paint a :focus-visible ring an instant before the page
            unmounts it. Keyboard focus (Tab) still works and still rings. */
@@ -332,9 +444,11 @@ export function TasksPage() {
         <div className={overdue ? "dt-section dt-section-overdue" : "dt-section"}>
           {label} <span className="dt-count">{list.length}</span>
         </div>
-        <div>{list.map(renderRow)}</div>
+        <div>{list.map((task) => renderRow(task, label))}</div>
       </>
     );
+  // Inbox is built in: it cannot be renamed or deleted.
+  const ownList = scope.kind === "list" && scope.name !== INBOX ? scope.name : undefined;
 
   return (
     <>
@@ -348,6 +462,11 @@ export function TasksPage() {
           })}
         </span>
         <div className="dt-toolbar-right">
+          {ownList && (
+            <button type="button" className="dt-btn dt-btn-danger" onClick={() => deleteList(ownList)}>
+              Delete List
+            </button>
+          )}
           <Segmented options={LAYOUTS} value={layout} onChange={setLayout} />
           {!showsDone && <Segmented options={FILTERS} value={filter} onChange={setFilter} />}
           <button
@@ -439,7 +558,9 @@ export function TasksPage() {
         ) : (
           <div className="tasks-scroll">
             <div className="dt-listhead" data-color={scopeColor(scope)}>
-              <h1 className="dt-listhead-title">{title}</h1>
+              <h1 className="dt-listhead-title">
+                {ownList ? <ListTitle key={ownList} name={ownList} /> : title}
+              </h1>
               <span className="dt-listhead-count">{openCount || groups.done.length}</span>
             </div>
             {section("Overdue", groups.overdue, true)}
@@ -456,28 +577,34 @@ export function TasksPage() {
   );
 }
 
-/** The inline title editor a row swaps in for `i`, `a`, `cc`. Enter, Esc or
- *  clicking away saves and hands the keys back to the list; an emptied title
- *  is not saved, so `cc` then Esc leaves the old one. */
+/** The inline title editor a row swaps in for `i`, `a`, `cc`, and a list's big
+ *  title for a rename. Enter, Esc or clicking away saves and hands the keys
+ *  back to the list; an emptied or unchanged title is not saved, so `cc` then
+ *  Esc leaves the old one. */
 function TitleEditor({
-  task,
-  at,
+  value,
+  label,
+  className,
+  at = "end",
+  onSave,
   onDone,
 }: {
-  task: Task;
-  at: "start" | "end" | "clear";
+  value: string;
+  label: string;
+  className: string;
+  at?: "start" | "end" | "clear";
+  onSave: (text: string) => void;
   onDone: () => void;
 }) {
-  const { updateTask } = useApp();
-  const [draft, setDraft] = useState(at === "clear" ? "" : task.title);
+  const [draft, setDraft] = useState(at === "clear" ? "" : value);
   // Saving unmounts the field, and some webviews then report a blur as well.
   const finished = useRef(false);
 
   const finish = () => {
     if (finished.current) return;
     finished.current = true;
-    const title = draft.trim();
-    if (title && title !== task.title) updateTask(task.id, { title });
+    const text = draft.trim();
+    if (text && text !== value) onSave(text);
     onDone();
   };
 
@@ -490,8 +617,8 @@ function TitleEditor({
       onClick={(event) => event.stopPropagation()}
     >
       <TitleInput
-        className="row-title-input"
-        label={`Title of ${task.title}`}
+        className={className}
+        label={label}
         value={draft}
         at={at === "start" ? "start" : "end"}
         onChange={setDraft}
@@ -500,6 +627,30 @@ function TitleEditor({
         onBlur={finish}
       />
     </span>
+  );
+}
+
+/** A list's big title, which renames the list: click it to edit in a
+ *  `TitleEditor`. */
+function ListTitle({ name }: { name: string }) {
+  const { renameList } = useApp();
+  const [editing, setEditing] = useState(false);
+
+  if (!editing) {
+    return (
+      <button type="button" className="list-title-button" title="Rename list" onClick={() => setEditing(true)}>
+        {name}
+      </button>
+    );
+  }
+  return (
+    <TitleEditor
+      value={name}
+      label={`Rename ${name}`}
+      className="list-title-input"
+      onSave={(to) => void renameList(name, to)}
+      onDone={() => setEditing(false)}
+    />
   );
 }
 

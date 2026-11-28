@@ -1,8 +1,7 @@
 /** Smart lists, lists and their colours — how the sidebar and the tasks screen
  *  slice the one flat task array.
  *
- *  Lists are a plain column on `tasks`, not a table of their own, so a list has
- *  no stored colour. Each name hashes to one of the design's `list-*` hues,
+ *  A list has no stored colour: each name hashes to one of the design's `list-*` hues,
  *  which keeps a list the same colour on every screen and across restarts.
  *  Tasks with no list are "Inbox", in blue. */
 
@@ -80,9 +79,10 @@ export function smartCount(tasks: Task[], id: SmartId, today: string): number {
   ).length;
 }
 
-/** Every list with an open task, alphabetically, with its open count. */
-export function openLists(tasks: Task[]): { name: string; count: number }[] {
-  const counts = new Map<string, number>();
+/** Every list, alphabetically, with its open count — empty lists included —
+ *  plus Inbox while it holds an open task. */
+export function sidebarLists(tasks: Task[], lists: string[]): { name: string; count: number }[] {
+  const counts = new Map<string, number>(lists.map((name) => [name, 0]));
   for (const task of tasks) {
     if (task.status === "done") continue;
     const name = task.list ?? INBOX;

@@ -2,9 +2,10 @@
  *  Reminders-style sidebar: smart-list tiles, the lists, then the app's
  *  sections. The logo mark toggles between the two. */
 
+import { useState } from "react";
 import type { PageId, TaskScope } from "../types";
 import { useApp } from "../data/store";
-import { SMART_LISTS, listColor, openLists, sameScope, smartCount, type SmartId } from "../data/scope";
+import { SMART_LISTS, listColor, sameScope, sidebarLists, smartCount, type SmartId } from "../data/scope";
 import {
   AlertIcon,
   CalendarIcon,
@@ -12,10 +13,12 @@ import {
   FocusIcon,
   GraphIcon,
   InboxIcon,
+  PlusIcon,
   SettingsIcon,
   TasksIcon,
 } from "./icons";
 import { Kbd } from "./primitives";
+import { TitleInput } from "./TitleInput";
 
 interface NavItem {
   id: PageId;
@@ -49,7 +52,7 @@ interface RailProps {
 }
 
 export function Rail({ page, onNavigate, expanded, onToggleExpanded }: RailProps) {
-  const { tasks, today, scope, setScope } = useApp();
+  const { tasks, lists, today, scope, setScope } = useApp();
 
   if (!expanded) {
     return (
@@ -120,7 +123,7 @@ export function Rail({ page, onNavigate, expanded, onToggleExpanded }: RailProps
       </div>
 
       <div className="dt-side-head">My Lists</div>
-      {openLists(tasks).map(({ name, count }) => {
+      {sidebarLists(tasks, lists).map(({ name, count }) => {
         const list: TaskScope = { kind: "list", name };
         return (
           <button
@@ -139,6 +142,7 @@ export function Rail({ page, onNavigate, expanded, onToggleExpanded }: RailProps
           </button>
         );
       })}
+      <AddList onCreated={(name) => open({ kind: "list", name })} />
 
       <div className="dt-side-head sidebar-sections">doit</div>
       {NAV_ITEMS.map(({ id, label, key, Icon }) => (
@@ -157,5 +161,48 @@ export function Rail({ page, onNavigate, expanded, onToggleExpanded }: RailProps
         </button>
       ))}
     </nav>
+  );
+}
+
+/** "Add List" under My Lists: a row that turns into a name field. Enter
+ *  creates the list and opens it; Esc, or leaving the field empty, gives up.
+ *  Leaving it with a name typed keeps the field, like the compose row. */
+function AddList({ onCreated }: { onCreated: (name: string) => void }) {
+  const { createList } = useApp();
+  const [draft, setDraft] = useState<string | null>(null);
+
+  if (draft === null) {
+    return (
+      <button type="button" className="dt-side-item sidebar-add-list" onClick={() => setDraft("")}>
+        <PlusIcon size={14} stroke={2.5} />
+        Add List
+      </button>
+    );
+  }
+
+  const submit = async () => {
+    if (!draft.trim()) return setDraft(null);
+    const created = await createList(draft);
+    if (!created) return; // the store holds the error; keep what was typed
+    setDraft(null);
+    onCreated(created);
+  };
+
+  return (
+    <div className="dt-side-item sidebar-add-list">
+      <PlusIcon size={14} stroke={2.5} />
+      <TitleInput
+        className="sidebar-list-input"
+        label="New list name"
+        placeholder="List name"
+        value={draft}
+        onChange={setDraft}
+        onEnter={() => void submit()}
+        onEscape={() => setDraft(null)}
+        onBlur={() => {
+          if (!draft.trim()) setDraft(null);
+        }}
+      />
+    </div>
   );
 }

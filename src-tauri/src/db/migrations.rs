@@ -6,6 +6,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/002_task_schedule.sql"),
     include_str!("../../migrations/003_focus.sql"),
     include_str!("../../migrations/004_settings.sql"),
+    include_str!("../../migrations/005_lists.sql"),
 ];
 
 pub fn run(conn: &Connection) -> Result<()> {
@@ -71,6 +72,55 @@ mod tests {
             [],
         )
         .unwrap();
+    }
+
+    /// 005 rebuilds `tasks.list` as a foreign key. A v4 database must keep every
+    /// task's list and its child rows. Names that differ only in case become one
+    /// list, and any spelling of "Inbox" becomes no list.
+    #[test]
+    fn a_v4_database_keeps_its_lists() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        for sql in &MIGRATIONS[..4] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 4u32).unwrap();
+        conn.execute_batch(
+            "INSERT INTO tasks (id, title, list) VALUES
+                ('a', 'a', 'Work'), ('b', 'b', 'work'), ('c', 'c', 'Inbox'), ('d', 'd', NULL),
+                ('e', 'e', 'inbox');
+             INSERT INTO task_tags (task_id, tag) VALUES ('a', 'rust');",
+        )
+        .unwrap();
+
+        run(&conn).unwrap();
+
+        let lists: Vec<String> = conn
+            .prepare("SELECT name FROM lists")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(lists, ["Work"]);
+        let list_of = |id: &str| -> Option<String> {
+            conn.query_row("SELECT list FROM tasks WHERE id = ?1", [id], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(list_of("a").as_deref(), Some("Work"));
+        assert_eq!(list_of("b").as_deref(), Some("Work"), "folded into one spelling");
+        assert_eq!(list_of("c"), None);
+        assert_eq!(list_of("d"), None);
+        assert_eq!(list_of("e"), None);
+        let tags: i64 = conn
+            .query_row("SELECT COUNT(*) FROM task_tags", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(tags, 1, "the column swap must not cascade-delete children");
+
+        // The new column is a real foreign key: a rename follows into tasks.
+        conn.execute("UPDATE lists SET name = 'Job' WHERE name = 'Work'", [])
+            .unwrap();
+        assert_eq!(list_of("b").as_deref(), Some("Job"));
     }
 
     // checks if migrations are the same after applying twice

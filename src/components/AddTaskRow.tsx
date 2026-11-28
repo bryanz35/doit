@@ -25,7 +25,7 @@ export function AddTaskRow({
   /** The task this row was opened next to. The new task takes its due date and
    *  list unless the line names its own, so it lands in the same section. */
   anchor?: Task;
-  /** A task was added and the row stays open for the next. */
+  /** A task was added — also the last one, when Esc adds and closes. */
   onCreated?: (task: Task) => void;
 }) {
   const { addTask, setComposeOpen, today, scope } = useApp();
@@ -33,16 +33,14 @@ export function AddTaskRow({
   const [busy, setBusy] = useState(false);
 
   // Adding while a list is open files the task there unless the line names its
-  // own `/list` — the sigil cannot spell a name with a space, so neither can
-  // this, and Inbox is simply no list.
+  // own `/list`. Passed beside the line rather than as a sigil, which cannot
+  // spell a name with a space; Inbox is simply no list.
   const line = useMemo(() => {
     const own = parseQuickAdd(draft, today);
-    let text = draft;
-    if (anchor && !own.dueGiven) text += ` @${anchor.due ?? "someday"}`;
-    const list = anchor ? anchor.list : scope.kind === "list" ? scope.name : undefined;
-    if (!own.list && list && list !== INBOX && !/\s/.test(list)) text += ` /${list}`;
-    return text;
-  }, [draft, scope, today, anchor]);
+    return anchor && !own.dueGiven ? `${draft} @${anchor.due ?? "someday"}` : draft;
+  }, [draft, today, anchor]);
+  const scopeList = anchor ? anchor.list : scope.kind === "list" ? scope.name : undefined;
+  const defaultList = scopeList === INBOX ? undefined : scopeList;
   const parsed = useMemo(() => parseQuickAdd(line, today), [line, today]);
 
   const close = () => {
@@ -57,9 +55,10 @@ export function AddTaskRow({
       return;
     }
     setBusy(true);
-    const created = await addTask(line);
+    const created = await addTask(line, defaultList);
     setBusy(false);
     if (!created) return;
+    onCreated?.(created);
     if (closeAfter) {
       close();
       return;
@@ -67,7 +66,6 @@ export function AddTaskRow({
     // Adding several in a row is the common case, so the field clears and keeps
     // focus rather than closing. Escape (or blurring an empty field) closes it.
     setDraft("");
-    onCreated?.(created);
   };
 
   return (
@@ -109,7 +107,7 @@ export function AddTaskRow({
       {parsed.title && (
         <div className="dt-add-echo">
           <span className="dt-tag dt-tag-accent">{dueLabel(parsed.due ?? undefined, today)}</span>
-          {parsed.list && <span className="dt-tag">{parsed.list}</span>}
+          {(parsed.list ?? defaultList) && <span className="dt-tag">{parsed.list ?? defaultList}</span>}
           {parsed.estimateMinutes !== undefined && (
             <span className="dt-tag">{formatMinutes(parsed.estimateMinutes)}</span>
           )}

@@ -46,6 +46,27 @@ export function addDays(iso: string, days: number): string {
   return localDate(new Date(y, m - 1, d + days));
 }
 
+/** A YYYY-MM-DD as local midnight. */
+export function parseIso(iso: string): Date {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+
+/** Same day-of-month in another month, clamped so 31 Jan + 1 month is 28/29 Feb. */
+export function addMonths(iso: string, months: number): string {
+  const date = parseIso(iso);
+  const target = new Date(date.getFullYear(), date.getMonth() + months, 1);
+  const lastDay = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
+  target.setDate(Math.min(date.getDate(), lastDay));
+  return localDate(target);
+}
+
+/** Monday of the week containing `iso` — weeks start on Monday everywhere. */
+export function startOfWeek(iso: string): string {
+  const offset = (parseIso(iso).getDay() + 6) % 7; // Sunday is 0 in JS
+  return addDays(iso, -offset);
+}
+
 /** Local calendar date of an instant, as the same YYYY-MM-DD the grid keys on. */
 export function dateOf(instant: string): string {
   return localDate(fromInstant(instant));

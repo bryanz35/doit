@@ -11,6 +11,8 @@
  *    [n]dd d[n]j d[n]k  delete n tasks / this and the n below / above
  *    dG dgg             delete to the last / first task
  *    [n]x               toggle n tasks done
+ *    [n]J [n]K          move the selected task n places down / up its section
+ *    u                  undo the last delete (one level, while its toast shows)
  *    n N                compose at the default place, as before */
 
 export type ListCommand =
@@ -25,7 +27,9 @@ export type ListCommand =
   /** Delete a span of tasks counted from the selection. `line` is `dd`: count
    *  tasks starting at the selection; `down`/`up` take count more beyond it. */
   | { kind: "delete"; span: "line" | "down" | "up" | "last" | "first"; count: number }
-  | { kind: "toggle"; count: number };
+  | { kind: "toggle"; count: number }
+  | { kind: "shift"; by: number }
+  | { kind: "undo" };
 
 export function parseListKeys(keys: string[]): ListCommand | "pending" | "invalid" {
   let i = 0;
@@ -92,6 +96,12 @@ export function parseListKeys(keys: string[]): ListCommand | "pending" | "invali
     }
     case "x":
       return { kind: "toggle", count: n };
+    case "J":
+      return { kind: "shift", by: n };
+    case "K":
+      return { kind: "shift", by: -n };
+    case "u":
+      return { kind: "undo" };
     case "n":
     case "N":
       return count === undefined ? { kind: "compose" } : "invalid";

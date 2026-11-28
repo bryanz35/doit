@@ -11,6 +11,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -31,8 +32,22 @@ import { addDays, atMinutes, localZone } from "./instants";
 import { focusPrefs, minutesFor, type FocusPrefs } from "./focusplan";
 import { todayIso, useToday } from "./clock";
 
+/** A done-but-reversible action: the toast shows `message` with an Undo
+ *  button for TOAST_MS. `undo` reverses it; `expire` runs if nobody did. */
+interface Toast {
+  message: string;
+  undo: () => void;
+  expire?: () => void;
+}
+
+/** How long an undo stays on offer. */
+const TOAST_MS = 6000;
+
 interface AppState {
+  /** Every task, minus the ones whose delete is still waiting on its toast. */
   tasks: Task[];
+  /** List names, alphabetical. Inbox (no list) is never one of them. */
+  lists: string[];
   /** Task shown in the detail pane / focus screen. */
   selectedTaskId: string | null;
   page: PageId;
@@ -53,12 +68,24 @@ interface AppState {
   setPage: (page: PageId) => void;
   selectTask: (id: string | null) => void;
   toggleTask: (id: string) => void;
-  /** Takes one line of quick-add text; resolves to the created row, or null if
-   *  it had no title or the command failed. */
-  addTask: (input: string) => Promise<Task | null>;
+  /** Takes one line of quick-add text, filed in `list` unless the line names
+   *  its own `/list`; resolves to the created row, or null if it had no title
+   *  or the command failed. */
+  addTask: (input: string, list?: string) => Promise<Task | null>;
   updateTask: (id: string, patch: TaskPatch) => void;
   setTaskTags: (id: string, tags: string[]) => void;
-  deleteTask: (id: string) => void;
+  /** Hides the tasks at once and deletes them when the undo toast expires. */
+  deleteTasks: (ids: string[]) => void;
+  /** Put a task directly before or after another in the manual order. */
+  moveTask: (id: string, anchorId: string, after: boolean) => void;
+  /** Each resolves to the stored name, or null with `error` set. */
+  createList: (name: string) => Promise<string | null>;
+  renameList: (name: string, to: string) => Promise<string | null>;
+  /** Its tasks move to Inbox; undoable from the toast. */
+  deleteList: (name: string) => void;
+  /** The toast on offer, if any, and the action that reverses it. */
+  toast: { message: string } | null;
+  undo: () => void;
   /** Schedule a span of work on a task. `startAt`/`endAt` are canonical UTC
    *  instants — build them with the helpers in ./instants. The block's id is
    *  minted by the backend, which returns the whole task back. */
@@ -117,6 +144,11 @@ function messageOf(err: unknown): string {
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [lists, setLists] = useState<string[]>([]);
+  // Ids whose delete waits on the toast: hidden everywhere, still in the DB.
+  const [hidden, setHidden] = useState<string[]>([]);
+  const [toast, setToast] = useState<Toast | null>(null);
+  const toastRef = useRef<Toast | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -141,7 +173,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     try {
-      setTasks(await invoke<Task[]>("list_tasks"));
+      const [rows, names] = await Promise.all([
+        invoke<Task[]>("list_tasks"),
+        invoke<string[]>("list_lists"),
+      ]);
+      setTasks(rows);
+      setLists(names);
       setError(null);
     } catch (err) {
       setError(messageOf(err));
@@ -153,6 +190,38 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  /** Naming a list in a patch or a quick-add line can create it. */
+  const reloadLists = useCallback(async () => {
+    setLists(await invoke<string[]>("list_lists"));
+  }, []);
+
+  // One undo level: a new toast commits the one it replaces.
+  const showToast = useCallback((next: Toast) => {
+    const previous = toastRef.current;
+    toastRef.current = next;
+    setToast(next);
+    previous?.expire?.();
+  }, []);
+
+  const undo = useCallback(() => {
+    const current = toastRef.current;
+    if (!current) return;
+    toastRef.current = null;
+    setToast(null);
+    current.undo();
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => {
+      if (toastRef.current !== toast) return;
+      toastRef.current = null;
+      setToast(null);
+      toast.expire?.();
+    }, TOAST_MS);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
 
   const toggleTask = useCallback(
     async (id: string) => {
@@ -167,7 +236,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const addTask = useCallback(
-    async (input: string): Promise<Task | null> => {
+    async (input: string, list?: string): Promise<Task | null> => {
       const parsed = parseQuickAdd(input, todayIso());
       if (!parsed.title) return null;
       try {
@@ -178,13 +247,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
         let task = await invoke<Task>("create_task", {
           title: parsed.title,
           due: parsed.due ?? undefined,
-          list: parsed.list,
+          list: parsed.list ?? list,
         });
         // Shown as soon as it exists, so a failed follow-up below cannot leave a
         // saved task off screen (and a retry would then add it twice).
         const created = task;
         setTasks((current) => [...current, created]);
         setSelectedTaskId(task.id);
+        if (task.list) await reloadLists();
         // create_task takes neither of these, so they are follow-up commands.
         // Each returns the whole row, so the last one wins and stays authoritative.
         if (parsed.estimateMinutes !== undefined) {
@@ -205,19 +275,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return null;
       }
     },
-    [merge],
+    [merge, reloadLists],
   );
 
   const updateTask = useCallback(
     async (id: string, patch: TaskPatch) => {
       try {
         merge(await invoke<Task>("update_task", { id, patch }));
+        if (patch.list) await reloadLists();
         setError(null);
       } catch (err) {
         setError(messageOf(err));
       }
     },
-    [merge],
+    [merge, reloadLists],
   );
 
   const setTaskTags = useCallback(
@@ -232,16 +303,121 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [merge],
   );
 
-  const deleteTask = useCallback(async (id: string) => {
+  // Deferred rather than undone: a deleted row takes its blocks and edges with
+  // it, which no command can put back. If the app closes first, the tasks
+  // survive — the safe way round.
+  const deleteTasks = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return;
+      const unhide = () => setHidden((current) => current.filter((id) => !ids.includes(id)));
+      setHidden((current) => [...current, ...ids]);
+      setSelectedTaskId((current) => (current && ids.includes(current) ? null : current));
+      const title = ids.length === 1 ? tasks.find((t) => t.id === ids[0])?.title : undefined;
+      showToast({
+        message: title ? `Deleted “${title}”` : `Deleted ${ids.length} tasks`,
+        undo: unhide,
+        expire: async () => {
+          for (const id of ids) {
+            try {
+              await invoke<void>("delete_task", { id });
+              setTasks((current) => current.filter((t) => t.id !== id));
+              setError(null);
+            } catch (err) {
+              setError(messageOf(err));
+            }
+          }
+          unhide(); // gone from `tasks` by now, or back on screen if it failed
+        },
+      });
+    },
+    [tasks, showToast],
+  );
+
+  const moveTask = useCallback(async (id: string, anchorId: string, after: boolean) => {
     try {
-      await invoke<void>("delete_task", { id });
-      setTasks((current) => current.filter((t) => t.id !== id));
-      setSelectedTaskId((current) => (current === id ? null : current));
+      const moved = await invoke<Task>("move_task", { id, anchorId, after });
+      // The backend puts it directly beside the anchor in the one global order,
+      // so the same splice here matches what `list_tasks` would now return.
+      setTasks((current) => {
+        const rest = current.filter((t) => t.id !== id);
+        const at = rest.findIndex((t) => t.id === anchorId);
+        if (at < 0) return current;
+        rest.splice(after ? at + 1 : at, 0, moved);
+        return rest;
+      });
       setError(null);
     } catch (err) {
       setError(messageOf(err));
     }
   }, []);
+
+  const createList = useCallback(
+    async (name: string) => {
+      try {
+        const created = await invoke<string>("create_list", { name });
+        await reloadLists();
+        setError(null);
+        return created;
+      } catch (err) {
+        setError(messageOf(err));
+        return null;
+      }
+    },
+    [reloadLists],
+  );
+
+  // A rename or delete cascades into every task in the list, so both re-read
+  // everything rather than patch rows here.
+  const renameList = useCallback(
+    async (name: string, to: string) => {
+      try {
+        const renamed = await invoke<string>("rename_list", { name, to });
+        setScope((current) =>
+          current.kind === "list" && current.name === name ? { kind: "list", name: renamed } : current,
+        );
+        await refresh();
+        return renamed;
+      } catch (err) {
+        setError(messageOf(err));
+        return null;
+      }
+    },
+    [refresh],
+  );
+
+  const deleteList = useCallback(
+    async (name: string) => {
+      // Undo is a redo: make the list again and file the same tasks back in.
+      const members = tasks.filter((t) => t.list === name && !hidden.includes(t.id)).map((t) => t.id);
+      try {
+        await invoke<void>("delete_list", { name });
+        setScope((current) =>
+          current.kind === "list" && current.name === name ? { kind: "smart", id: "all" } : current,
+        );
+        await refresh();
+        showToast({
+          message: `Deleted list “${name}”`,
+          undo: async () => {
+            let failure: string | null = null;
+            try {
+              await invoke<string>("create_list", { name });
+              for (const id of members) {
+                await invoke<Task>("update_task", { id, patch: { list: name } });
+              }
+            } catch (err) {
+              failure = messageOf(err);
+            }
+            await refresh();
+            if (failure) setError(failure);
+            else setScope({ kind: "list", name });
+          },
+        });
+      } catch (err) {
+        setError(messageOf(err));
+      }
+    },
+    [tasks, hidden, refresh, showToast],
+  );
 
   // Blocks. add/update return the whole task like every other mutation, so they
   // fold through `merge`; delete returns nothing, so the row is dropped locally
@@ -390,9 +566,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [runFocus],
   );
 
+  const visible = useMemo(
+    () => (hidden.length ? tasks.filter((task) => !hidden.includes(task.id)) : tasks),
+    [tasks, hidden],
+  );
+
   const value = useMemo<AppState>(
     () => ({
-      tasks,
+      tasks: visible,
+      lists,
       selectedTaskId,
       page,
       paletteOpen,
@@ -406,7 +588,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
       addTask,
       updateTask,
       setTaskTags,
-      deleteTask,
+      deleteTasks,
+      moveTask,
+      createList,
+      renameList,
+      deleteList,
+      toast: toast && { message: toast.message },
+      undo,
       addBlock,
       updateBlock,
       deleteBlock,
@@ -425,10 +613,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setComposeOpen,
       setScope,
       today,
-      taskById: (id) => (id ? tasks.find((task) => task.id === id) : undefined),
+      taskById: (id) => (id ? visible.find((task) => task.id === id) : undefined),
     }),
     [
-      tasks,
+      visible,
+      lists,
       selectedTaskId,
       page,
       paletteOpen,
@@ -440,7 +629,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
       addTask,
       updateTask,
       setTaskTags,
-      deleteTask,
+      deleteTasks,
+      moveTask,
+      createList,
+      renameList,
+      deleteList,
+      toast,
+      undo,
       addBlock,
       updateBlock,
       deleteBlock,

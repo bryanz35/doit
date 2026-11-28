@@ -16,6 +16,9 @@ const TASK_COLUMNS: &str =
 /// Same contract as TASK_COLUMNS, for `row_to_block`.
 const BLOCK_COLUMNS: &str = "id, task_id, start_at, end_at, tz";
 
+/// The built-in list for tasks with no list. Never a row in `lists`.
+const INBOX: &str = "Inbox";
+
 /// SQLite has no date type; the schema documents `due` as an ISO `YYYY-MM-DD`
 /// string and nothing enforces it, so check it on the way in.
 fn check_due(due: Option<&str>) -> Result<()> {
@@ -124,6 +127,7 @@ pub fn create_task(
     let id = uuid::Uuid::new_v4().to_string();
 
     let tx = conn.transaction()?;
+    let list = file_list(&tx, list)?;
     let sort_order: f64 = tx.query_row(
         "SELECT COALESCE(MAX(sort_order), 0) + 1 FROM tasks",
         [],
@@ -140,44 +144,226 @@ pub fn create_task(
 }
 
 pub fn update_task(conn: &Connection, id: &str, patch: &TaskPatch) -> Result<Task> {
-    check_due(patch.due.as_deref())?;
+    let due = patch.due.as_ref().map(|d| d.as_deref());
+    check_due(due.flatten())?;
+    for n in [patch.estimate_minutes, patch.pomodoros].into_iter().flatten().flatten() {
+        if n <= 0 {
+            return Err(AppError::Invalid(format!("an estimate must be positive, received {n}")));
+        }
+    }
     // Same rule as create_task: trimmed, never empty.
     let title = patch.title.as_deref().map(str::trim);
     if title == Some("") {
         return Err(AppError::Invalid("Title must not be empty".into()));
     }
 
-    // Each column is COALESCE(?n, column): a NULL parameter leaves it alone.
-    // completed_at is derived from the status transition instead — stamped when
-    // the task becomes done, cleared when it moves back out of done, untouched
-    // when the patch says nothing about status.
-    let n = conn.execute(
+    // Naming a list may create it; one transaction, so a patch on a missing
+    // task leaves no stray list behind.
+    let tx = conn.unchecked_transaction()?;
+    let list = match &patch.list {
+        Some(name) => Some(file_list(&tx, name.as_deref())?),
+        None => None,
+    };
+    // title and status are COALESCE(?n, column): NULL leaves them alone. The
+    // nullable columns take a flag (did the patch name it?) and a value, so a
+    // named NULL clears. completed_at follows the status transition — stamped
+    // on the way to done, cleared on the way out, untouched otherwise.
+    let n = tx.execute(
         "UPDATE tasks SET
             title            = COALESCE(?1, title),
-            notes            = COALESCE(?2, notes),
-            status           = COALESCE(?3, status),
-            due              = COALESCE(?4, due),
-            estimate_minutes = COALESCE(?5, estimate_minutes),
+            status           = COALESCE(?2, status),
+            notes            = IIF(?3, ?4, notes),
+            due              = IIF(?5, ?6, due),
+            estimate_minutes = IIF(?7, ?8, estimate_minutes),
+            pomodoros        = IIF(?9, ?10, pomodoros),
+            list             = IIF(?11, ?12, list),
             completed_at     = CASE
-                WHEN ?3 IS NULL   THEN completed_at
-                WHEN ?3 = 'done'  THEN COALESCE(completed_at,
+                WHEN ?2 IS NULL   THEN completed_at
+                WHEN ?2 = 'done'  THEN COALESCE(completed_at,
                                        strftime('%Y-%m-%dT%H:%M:%SZ','now'))
                 ELSE NULL
             END
-        WHERE id = ?6",
+        WHERE id = ?13",
         params![
             title,
-            patch.notes,
             patch.status,
-            patch.due,
-            patch.estimate_minutes,
+            patch.notes.is_some(),
+            patch.notes.as_ref().and_then(|v| v.as_deref()),
+            due.is_some(),
+            due.flatten(),
+            patch.estimate_minutes.is_some(),
+            patch.estimate_minutes.flatten(),
+            patch.pomodoros.is_some(),
+            patch.pomodoros.flatten(),
+            list.is_some(),
+            list.flatten(),
             id
         ],
     )?;
     if n == 0 {
         return Err(AppError::NotFound(id.to_string()));
     }
+    tx.commit()?;
     get_task(conn, id)
+}
+
+// ---- lists ----
+//
+// A list is a row in `lists`, keyed by its name; `tasks.list` references it
+// with ON UPDATE CASCADE / ON DELETE SET NULL, so a rename follows into every
+// task and a delete files them in Inbox. Inbox itself is no list (NULL).
+
+/// Trimmed and not Inbox, which is built in.
+fn valid_list_name(name: &str) -> Result<&str> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(AppError::Invalid("List name must not be empty".into()));
+    }
+    if name.eq_ignore_ascii_case(INBOX) {
+        return Err(AppError::Invalid("Inbox is built in; pick another name".into()));
+    }
+    Ok(name)
+}
+
+/// The stored spelling of a list matching `name` case-insensitively, the
+/// exact spelling first if two differ only in case.
+fn find_list(conn: &Connection, name: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT name FROM lists WHERE name = ?1 COLLATE NOCASE
+             ORDER BY name = ?1 DESC LIMIT 1",
+            params![name],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+/// What `tasks.list` should hold for a task filed under `name`: `None` for no
+/// name, a blank one or Inbox; otherwise the list's stored spelling, created
+/// first if it does not exist — quick-add's `/work` files into "Work".
+fn file_list(conn: &Connection, name: Option<&str>) -> Result<Option<String>> {
+    let Some(name) = name.and_then(|n| valid_list_name(n).ok()) else {
+        return Ok(None);
+    };
+    if let Some(existing) = find_list(conn, name)? {
+        return Ok(Some(existing));
+    }
+    conn.execute("INSERT INTO lists (name) VALUES (?1)", params![name])?;
+    Ok(Some(name.to_string()))
+}
+
+pub fn list_lists(conn: &Connection) -> Result<Vec<String>> {
+    let mut tmp = conn.prepare("SELECT name FROM lists ORDER BY name COLLATE NOCASE")?;
+    let rows = tmp.query_map([], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+/// Returns the name as stored (trimmed).
+pub fn create_list(conn: &Connection, name: &str) -> Result<String> {
+    let name = valid_list_name(name)?;
+    if let Some(existing) = find_list(conn, name)? {
+        return Err(AppError::Invalid(format!("A list named {existing:?} already exists")));
+    }
+    conn.execute("INSERT INTO lists (name) VALUES (?1)", params![name])?;
+    Ok(name.to_string())
+}
+
+/// Returns the new name as stored. Changing only the case of a name is allowed.
+pub fn rename_list(conn: &Connection, name: &str, to: &str) -> Result<String> {
+    let to = valid_list_name(to)?;
+    if let Some(other) = find_list(conn, to)? {
+        if other != name {
+            return Err(AppError::Invalid(format!("A list named {other:?} already exists")));
+        }
+    }
+    let n = conn.execute(
+        "UPDATE lists SET name = ?2 WHERE name = ?1",
+        params![name, to],
+    )?;
+    if n == 0 {
+        return Err(AppError::ListNotFound(name.to_string()));
+    }
+    Ok(to.to_string())
+}
+
+/// The list's tasks are kept and move to Inbox.
+pub fn delete_list(conn: &Connection, name: &str) -> Result<()> {
+    let n = conn.execute("DELETE FROM lists WHERE name = ?1", params![name])?;
+    if n == 0 {
+        return Err(AppError::ListNotFound(name.to_string()));
+    }
+    Ok(())
+}
+
+// ---- manual order ----
+
+/// Place `id` directly before or after `anchor` in the one global order every
+/// list view filters. The new `sort_order` is the midpoint between the anchor
+/// and its neighbour on that side, so in any filtered view where the two are
+/// adjacent the task lands between them. When floats run out of room between
+/// two rows (or two rows tie), the whole table is renumbered once first.
+pub fn move_task(conn: &mut Connection, id: &str, anchor: &str, after: bool) -> Result<Task> {
+    if id == anchor {
+        return Err(AppError::Invalid("A task cannot be moved next to itself".into()));
+    }
+    let tx = conn.transaction()?;
+    tx.query_row("SELECT 1 FROM tasks WHERE id = ?1", params![id], |_| Ok(()))
+        .optional()?
+        .ok_or_else(|| AppError::NotFound(id.to_string()))?;
+    let order = match slot(&tx, id, anchor, after)? {
+        Some(order) => order,
+        None => {
+            renumber(&tx)?;
+            slot(&tx, id, anchor, after)?
+                .ok_or_else(|| AppError::Invalid("could not place the task".into()))?
+        }
+    };
+    tx.execute(
+        "UPDATE tasks SET sort_order = ?1 WHERE id = ?2",
+        params![order, id],
+    )?;
+    tx.commit()?;
+    get_task(conn, id)
+}
+
+/// The `sort_order` that puts `id` next to `anchor`, or `None` when there is no
+/// float strictly between the anchor and its neighbour.
+fn slot(conn: &Connection, id: &str, anchor: &str, after: bool) -> Result<Option<f64>> {
+    let at: f64 = conn
+        .query_row(
+            "SELECT sort_order FROM tasks WHERE id = ?1",
+            params![anchor],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or_else(|| AppError::NotFound(anchor.to_string()))?;
+    // `>=`/`<=` so a row tied with the anchor counts as its neighbour, which
+    // leaves no room and forces the renumber that breaks the tie.
+    let (sql, step) = if after {
+        ("SELECT MIN(sort_order) FROM tasks WHERE sort_order >= ?1 AND id NOT IN (?2, ?3)", 1.0)
+    } else {
+        ("SELECT MAX(sort_order) FROM tasks WHERE sort_order <= ?1 AND id NOT IN (?2, ?3)", -1.0)
+    };
+    let next: Option<f64> = conn.query_row(sql, params![at, id, anchor], |r| r.get(0))?;
+    Ok(match next {
+        None => Some(at + step),
+        Some(next) => {
+            let mid = (at + next) / 2.0;
+            (mid != at && mid != next).then_some(mid)
+        }
+    })
+}
+
+/// 1, 2, 3… in the current display order.
+fn renumber(conn: &Connection) -> Result<()> {
+    conn.execute(
+        "UPDATE tasks SET sort_order = r.n
+           FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY sort_order, created_at) AS n
+                   FROM tasks) AS r
+          WHERE r.id = tasks.id",
+        [],
+    )?;
+    Ok(())
 }
 
 pub fn delete_task(conn: &Connection, id: &str) -> Result<()> {
@@ -554,7 +740,7 @@ mod tests {
         let t = create_task(&mut conn, "old", Some("2026-09-10"), None).unwrap();
         let patch = TaskPatch {
             title: Some("new".into()),
-            estimate_minutes: Some(45),
+            estimate_minutes: Some(Some(45)),
             ..Default::default()
         };
         let updated = update_task(&conn, &t.id, &patch).unwrap();
@@ -1176,5 +1362,179 @@ mod tests {
             );
         }
         assert!(create_task(&mut conn, "t", Some("2026-01-01"), None).is_ok());
+    }
+
+    // ---- clearing through TaskPatch ----
+
+    /// Absent, `null` and a value are three different things on the wire.
+    #[test]
+    fn patch_tells_absent_from_null() {
+        let patch: TaskPatch =
+            serde_json::from_str(r#"{"due": null, "estimateMinutes": 30}"#).unwrap();
+        assert_eq!(patch.due, Some(None), "null clears");
+        assert_eq!(patch.estimate_minutes, Some(Some(30)));
+        assert_eq!(patch.notes, None, "absent leaves alone");
+        assert_eq!(patch.list, None);
+    }
+
+    #[test]
+    fn update_sets_and_clears_every_nullable_field() {
+        let mut conn = fresh();
+        let t = create_task(&mut conn, "t", Some("2026-09-10"), None).unwrap();
+        let set = TaskPatch {
+            notes: Some(Some("why".into())),
+            estimate_minutes: Some(Some(45)),
+            pomodoros: Some(Some(2)),
+            list: Some(Some("Work".into())),
+            ..Default::default()
+        };
+        let got = update_task(&conn, &t.id, &set).unwrap();
+        assert_eq!(got.notes.as_deref(), Some("why"));
+        assert_eq!(got.pomodoros, Some(2));
+        assert_eq!(got.list.as_deref(), Some("Work"));
+
+        let clear = TaskPatch {
+            notes: Some(None),
+            due: Some(None),
+            estimate_minutes: Some(None),
+            pomodoros: Some(None),
+            list: Some(None),
+            ..Default::default()
+        };
+        let got = update_task(&conn, &t.id, &clear).unwrap();
+        assert_eq!(
+            (got.notes, got.due, got.estimate_minutes, got.pomodoros, got.list),
+            (None, None, None, None, None)
+        );
+        assert_eq!(got.title, "t", "untouched");
+    }
+
+    #[test]
+    fn update_rejects_a_non_positive_estimate() {
+        let mut conn = fresh();
+        let t = create_task(&mut conn, "t", None, None).unwrap();
+        for patch in [
+            TaskPatch { estimate_minutes: Some(Some(0)), ..Default::default() },
+            TaskPatch { pomodoros: Some(Some(-1)), ..Default::default() },
+        ] {
+            assert!(matches!(update_task(&conn, &t.id, &patch), Err(AppError::Invalid(_))));
+        }
+    }
+
+    /// The list is created inside the update's transaction, so a missing task
+    /// must not leave one behind.
+    #[test]
+    fn a_failed_update_creates_no_list() {
+        let conn = fresh();
+        let patch = TaskPatch { list: Some(Some("Work".into())), ..Default::default() };
+        assert!(matches!(update_task(&conn, "nope", &patch), Err(AppError::NotFound(_))));
+        assert!(list_lists(&conn).unwrap().is_empty());
+    }
+
+    // ---- lists ----
+
+    #[test]
+    fn filing_a_task_creates_its_list_once_whatever_the_case() {
+        let mut conn = fresh();
+        let a = create_task(&mut conn, "a", None, Some("Work")).unwrap();
+        let b = create_task(&mut conn, "b", None, Some(" work ")).unwrap();
+        assert_eq!(a.list.as_deref(), Some("Work"));
+        assert_eq!(b.list.as_deref(), Some("Work"), "files into the existing spelling");
+        assert_eq!(list_lists(&conn).unwrap(), ["Work"]);
+    }
+
+    #[test]
+    fn inbox_and_blank_names_mean_no_list() {
+        let mut conn = fresh();
+        for name in ["Inbox", "inbox", "   "] {
+            assert_eq!(create_task(&mut conn, "t", None, Some(name)).unwrap().list, None);
+            assert!(matches!(create_list(&conn, name), Err(AppError::Invalid(_))));
+        }
+        assert!(list_lists(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_empty_list_exists_and_names_stay_unique() {
+        let conn = fresh();
+        assert_eq!(create_list(&conn, "  Side project ").unwrap(), "Side project");
+        assert!(matches!(create_list(&conn, "side PROJECT"), Err(AppError::Invalid(_))));
+        assert_eq!(list_lists(&conn).unwrap(), ["Side project"]);
+    }
+
+    #[test]
+    fn rename_follows_into_tasks() {
+        let mut conn = fresh();
+        let t = create_task(&mut conn, "t", None, Some("Work")).unwrap();
+        create_list(&conn, "Home").unwrap();
+
+        assert!(
+            matches!(rename_list(&conn, "Work", "home"), Err(AppError::Invalid(_))),
+            "collides with another list"
+        );
+        assert_eq!(rename_list(&conn, "Work", "work").unwrap(), "work", "case-only is fine");
+        assert_eq!(rename_list(&conn, "work", "Job").unwrap(), "Job");
+        assert_eq!(get_task(&conn, &t.id).unwrap().list.as_deref(), Some("Job"));
+        assert!(matches!(rename_list(&conn, "Work", "x"), Err(AppError::ListNotFound(_))));
+    }
+
+    #[test]
+    fn deleting_a_list_moves_its_tasks_to_inbox() {
+        let mut conn = fresh();
+        let t = create_task(&mut conn, "t", None, Some("Work")).unwrap();
+        delete_list(&conn, "Work").unwrap();
+        let got = get_task(&conn, &t.id).unwrap();
+        assert_eq!(got.list, None);
+        assert_eq!(got.title, "t", "the task stays");
+        assert!(matches!(delete_list(&conn, "Work"), Err(AppError::ListNotFound(_))));
+    }
+
+    // ---- move_task ----
+
+    fn titles(conn: &Connection) -> Vec<String> {
+        list_tasks(conn).unwrap().into_iter().map(|t| t.title).collect()
+    }
+
+    #[test]
+    fn move_places_before_and_after_the_anchor() {
+        let mut conn = fresh();
+        let a = create_task(&mut conn, "a", None, None).unwrap();
+        let b = create_task(&mut conn, "b", None, None).unwrap();
+        let c = create_task(&mut conn, "c", None, None).unwrap();
+
+        move_task(&mut conn, &c.id, &a.id, false).unwrap();
+        assert_eq!(titles(&conn), ["c", "a", "b"], "before the first");
+        move_task(&mut conn, &c.id, &b.id, true).unwrap();
+        assert_eq!(titles(&conn), ["a", "b", "c"], "after the last");
+        move_task(&mut conn, &a.id, &b.id, true).unwrap();
+        assert_eq!(titles(&conn), ["b", "a", "c"], "between two");
+    }
+
+    /// Halving the gap ~50 times exhausts an f64; the renumber must kick in and
+    /// keep every earlier placement.
+    #[test]
+    fn move_survives_running_out_of_float_room() {
+        let mut conn = fresh();
+        let a = create_task(&mut conn, "a", None, None).unwrap();
+        create_task(&mut conn, "b", None, None).unwrap();
+        let mut last = a.id.clone();
+        for i in 0..80 {
+            let t = create_task(&mut conn, &format!("n{i}"), None, None).unwrap();
+            move_task(&mut conn, &t.id, &last, true).unwrap();
+            last = t.id;
+        }
+        let got = titles(&conn);
+        assert_eq!(got.first().map(String::as_str), Some("a"));
+        assert_eq!(got.last().map(String::as_str), Some("b"));
+        let middle: Vec<String> = (0..80).map(|i| format!("n{i}")).collect();
+        assert_eq!(got[1..81], middle[..]);
+    }
+
+    #[test]
+    fn move_rejects_itself_and_missing_tasks() {
+        let mut conn = fresh();
+        let a = create_task(&mut conn, "a", None, None).unwrap();
+        assert!(matches!(move_task(&mut conn, &a.id, &a.id, true), Err(AppError::Invalid(_))));
+        assert!(matches!(move_task(&mut conn, &a.id, "nope", true), Err(AppError::NotFound(_))));
+        assert!(matches!(move_task(&mut conn, "nope", &a.id, true), Err(AppError::NotFound(_))));
     }
 }

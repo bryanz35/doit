@@ -108,23 +108,38 @@ pub struct TaskBlock {
     pub tz: Option<String>,
 }
 
-/// Partial update for a task: every field is `None` for "leave this column
-/// alone". Deserialized straight from the frontend's patch object, so the
-/// camelCase rename has to match `TaskPatch` in src/types.ts.
+/// Partial update for a task. Deserialized straight from the frontend's patch
+/// object, so the camelCase rename has to match `TaskPatch` in src/types.ts.
 ///
-/// Note the consequence of the COALESCE-based UPDATE in `tasks::update_task`:
-/// a `None` means "unchanged", so this cannot express "clear this column back
-/// to NULL". If clearing is ever needed, the field has to become
-/// `Option<Option<T>>` with `#[serde(default, deserialize_with = ...)]` to tell
-/// an absent key apart from an explicit `null`.
+/// `title` and `status` can only be changed, so `None` means "leave it". The
+/// nullable columns are `Option<Option<T>>`: an absent key is `None` (leave
+/// it), an explicit `null` is `Some(None)` (clear it), a value is `Some(Some)`.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskPatch {
     pub title: Option<String>,
-    pub notes: Option<String>,
     pub status: Option<TaskStatus>,
-    pub due: Option<String>,
-    pub estimate_minutes: Option<i64>,
+    #[serde(default, deserialize_with = "present")]
+    pub notes: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    pub due: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    pub estimate_minutes: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "present")]
+    pub pomodoros: Option<Option<i64>>,
+    /// A list name; created if it does not exist. `null` files it in Inbox.
+    #[serde(default, deserialize_with = "present")]
+    pub list: Option<Option<String>>,
+}
+
+/// Runs only when the key is present, so `null` lands as `Some(None)`; serde's
+/// own `Option<Option<T>>` would fold it into `None` with the absent case.
+fn present<'de, D, T>(d: D) -> std::result::Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
 }
 
 /// What a focus session is for. Kebab-case on the wire and in the CHECK

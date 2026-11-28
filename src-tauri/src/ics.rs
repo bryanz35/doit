@@ -205,7 +205,7 @@ mod tests {
     fn text_is_escaped() {
         let mut conn = fresh();
         let t = create_task(&mut conn, r"a,b;c\d", None, None).unwrap();
-        let patch = TaskPatch { notes: Some("one\r\ntwo".into()), ..Default::default() };
+        let patch = TaskPatch { notes: Some(Some("one\r\ntwo".into())), ..Default::default() };
         update_task(&conn, &t.id, &patch).unwrap();
         add_block(&mut conn, &t.id, "2026-11-03T09:00:00Z", "2026-11-03T10:00:00Z", None).unwrap();
 

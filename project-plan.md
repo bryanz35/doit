@@ -29,29 +29,30 @@ what order.
 
 ---
 
-# Status (2026-11-02)
+# Status (2026-11-27)
 
 | Area | Backend | Frontend | State |
 | --- | --- | --- | --- |
-| Tasks | `tasks.rs`, 7 commands | `TasksPage`, vim list keys, quick-add | Wired; detail pane read-only |
+| Tasks | `tasks.rs`, 13 commands | `TasksPage`, vim list keys, quick-add, `TaskDetail` | Wired; editable, lists, manual order, undoable delete |
 | Calendar blocks | `task_blocks`, 3 commands | `CalendarPage` Day/Week/Month | Wired; no import |
 | Focus | `focus.rs`, `alarm.rs`, 7 commands | `FocusPage`, palette | Wired; no do-not-disturb |
 | Settings | `settings.rs`, 2 commands | `SettingsPage` | Focus & timers wired; rest mock + placeholders |
 | Graph | none | `GraphPage` | Mock data only |
 | Calendar export | `ics.rs`, 1 command | Settings → Calendars | `.ics` file to Downloads; no live feed |
 
-Tests: `cargo test` has 68 (`tasks` 38, `focus` 21, `ics` 5, `settings` 2,
-`migrations` 2); `npm test` has 9 (`quickadd`, `blocks`, `focusplan`).
+Tests: `cargo test` has 81 (`tasks` 50, `focus` 21, `ics` 5, `migrations` 3,
+`settings` 2); `npm test` has 11 (`quickadd`, `blocks`, `focusplan`, `instants`).
 
 Schema: `001_tasks`, `002_task_schedule` (`task_blocks`), `003_focus`
-(`focus_sessions`, `focus_interruptions`), `004_settings`. Next is `005_*`.
+(`focus_sessions`, `focus_interruptions`), `004_settings`, `005_lists`. Next is
+`006_*`.
 
 ## Done
 
 - **Storage.** SQLite via `rusqlite` (bundled), DB in `app_data_dir()`, pragmas
   on every open (`foreign_keys`, WAL, `busy_timeout`), forward-only migrations
   tracked by `user_version`, each in its own transaction.
-- **Command boundary.** 20 commands registered in `lib.rs`; one `AppError`
+- **Command boundary.** 25 commands registered in `lib.rs`; one `AppError`
   that serializes to a string so a rejected `invoke` carries a message.
 - **Tasks end to end.** `store.tsx` is the only `invoke` caller: async load with
   `loaded`/`error`, mutations fold the returned row back in (no optimistic
@@ -73,6 +74,16 @@ Schema: `001_tasks`, `002_task_schedule` (`task_blocks`), `003_focus`
 - **Calendar export (file).** `export_ics` writes every block (UTC, no
   `VTIMEZONE`) and optionally every open due date (all-day) to
   `~/Downloads/doit.ics`; `ics.rs` is pure and tested (escaping, folding).
+- **Editing (P4).** `TaskDetail` edits title, notes, due (quick-add words or
+  a date picker), estimate, pomodoros, list and tags in place; `TaskPatch`
+  clears fields with an explicit `null`. Delete is a button in the sheet and
+  vim `dd`, both deferred behind a 6s undo toast (`u` on the list). Lists are a
+  `lists` table keyed by name (`tasks.list` → `ON UPDATE CASCADE` / `ON DELETE
+  SET NULL`): Add List in the sidebar, rename by clicking a list's title,
+  Delete List in its toolbar (tasks go to Inbox; undoable). Manual order:
+  `move_task` places a task beside another (midpoint `sort_order`, renumbered
+  when floats run out); rows drag within their section, `J`/`K` move the
+  selection, `o`/`O` insert beside the anchor.
 - **Packaging.** `productName`/`identifier` set; `docker/build.sh` builds deb,
   rpm and AppImage in Ubuntu 22.04 into `release/`.
 
@@ -89,17 +100,11 @@ Schema: `001_tasks`, `002_task_schedule` (`task_blocks`), `003_focus`
 
 ## Missing UI
 
-- **Task editing.** `TaskDetail` is read-only apart from unscheduling a block.
-  Needs title, notes, due, estimate/pomodoros, list, tags.
-- **Delete.** Only the vim `d` commands delete, with no confirmation or undo.
-  Add a visible delete path; consider undo.
 - **Dependencies.** `set_task_deps` exists but has no store function; nothing
   sets `dependsOn`. The graph needs edge draw/delete.
-- **Lists CRUD.** A list is a column on `tasks`, so it cannot be renamed or
-  exist while empty. Promote it to a `lists` table in a new migration.
-- **Manual ordering.** `sort_order` is written once at create and has no
-  command. It is `REAL` so a reorder can insert between rows; the fn and the
-  vim placement (`o`/`O` between rows) wait on it.
+- **Reorder gaps.** Dragging rows has no auto-scroll near the list's edges and
+  is mouse/pen only (touch scrolls the list). The Table layout cannot reorder.
+  A delete pending on its toast is kept if the app closes first.
 - **Calendar sync badge** (`CalendarPage.tsx:808`) is a stub.
 - **Number operators setting.** Task-list number keybinds need a `g` prefix so
   vim counts like `2j` work. User feedback: add a Settings toggle "number
@@ -123,10 +128,6 @@ Schema: `001_tasks`, `002_task_schedule` (`task_blocks`), `003_focus`
 
 ## Known backend gaps
 
-- **`TaskPatch` cannot clear a field.** `None` means "not sent", so `due`,
-  `notes` etc. can be changed but never removed. Fix with `Option<Option<T>>`
-  and a custom `deserialize_with`. It also lacks `pomodoros` and `list`, which
-  the editing UI needs.
 - **Opaque FK errors.** An unknown id in `set_task_deps`/`set_task_tags`
   surfaces as `"FOREIGN KEY constraint failed"`, not `NotFound`. Targets of
   `set_task_deps` are not validated beyond the FK.
@@ -170,8 +171,8 @@ real unscheduled tray, `.ics` file export.
 **P3 — focus.** *Done.* Backend, `FocusPage`, Settings timer lengths, palette
 start, `pomodorosDone` shown. Left: do not disturb (see Feature work).
 
-**P4 — editing.** Task detail editing, `TaskPatch` clearing, lists table,
-manual ordering, visible delete.
+**P4 — editing.** *Done.* Task detail editing, `TaskPatch` clearing, lists
+table, manual ordering, visible delete with undo.
 
 **P5 — graph.** Persisted layout, edge editing writing `task_deps`, delete
 `mock.ts`.
