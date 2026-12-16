@@ -8,7 +8,7 @@ import { Kbd } from "./components/primitives";
 import { TasksPage } from "./pages/TasksPage";
 import { CalendarPage } from "./pages/CalendarPage";
 import { FocusPage } from "./pages/FocusPage";
-import { GraphPage } from "./pages/GraphPage";
+import { BoardPage } from "./pages/BoardPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import "./styles/design-system.css";
 import "./styles/app.css";
@@ -67,7 +67,7 @@ function Shell() {
         {page === "tasks" && <TasksPage />}
         {page === "calendar" && <CalendarPage />}
         {page === "focus" && <FocusPage />}
-        {page === "graph" && <GraphPage />}
+        {page === "board" && <BoardPage />}
         {page === "settings" && <SettingsPage />}
       </main>
       <CommandPalette />

@@ -87,6 +87,19 @@ body { overflow: hidden; }
   font-size: 12px; line-height: 16px;
 }
 .task-sheet-select { width: auto; cursor: pointer; }
+/* dependency lines: a linked task opens on click; the picker's matches sit under its field */
+.task-sheet-link {
+  flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; cursor: pointer;
+  text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.task-sheet-link:hover { color: var(--accent); }
+.task-sheet-link.dt-done { color: var(--label-secondary); text-decoration: line-through; }
+.dt-block-line .task-sheet-pick { flex: 1; margin-left: -4px; text-align: left; }
+.task-sheet-match {
+  width: 100%; border: 0; border-bottom: 1px solid var(--separator); background: transparent;
+  cursor: pointer; text-align: left; color: var(--label-secondary);
+}
+.task-sheet-match[data-active] { background: var(--selected-fill); color: var(--label); }
 .task-sheet-done { font-size: 12px; }
 .task-sheet-done + .task-sheet-input { margin-left: 0; }
 .dt-field .task-sheet-clear, .dt-field .date-pick { flex: none; }
@@ -226,14 +239,16 @@ body { overflow: hidden; }
 .focus-interrupt { display: flex; gap: var(--space-2); align-items: center; padding: 0 4px; }
 .focus-settings { margin-top: auto; }
 
-/* ── graph ─────────────────────────────────────────────────────────── */
-.graph-canvas { flex: 1; min-width: 0; min-height: 0; }
-/* the zoomed layer holds the edges and nodes; the floats sit outside it so they
-   keep their size */
-.graph-layer { position: absolute; inset: 0; transform-origin: 0 0; }
-.graph-legend { left: var(--space-4); bottom: var(--space-4); }
-.graph-zoom { right: var(--space-4); bottom: var(--space-4); }
-.graph-mode { right: var(--space-4); top: var(--space-4); padding: 3px; }
+/* ── board ─────────────────────────────────────────────────────────── */
+/* the columns scroll sideways together and each scrolls down on its own */
+.board-scroll { flex: 1; min-width: 0; overflow-x: auto; padding: var(--space-4); }
+.board-filter { appearance: none; -webkit-appearance: none; max-width: 180px; text-overflow: ellipsis; }
+.dt-board-col .dt-add, .dt-board-col .dt-add-open { flex: none; margin: 0; }
+.dt-board-col .dt-add-hint { display: none; }
+.dt-card.card-dragging { opacity: .5; }
+/* a 2px accent line in the gap above / below the card a drop lands beside */
+.dt-card.card-drop-before { box-shadow: 0 -4px 0 -2px var(--accent), var(--shadow-thumb); }
+.dt-card.card-drop-after { box-shadow: 0 4px 0 -2px var(--accent), var(--shadow-thumb); }
 
 /* ── settings ──────────────────────────────────────────────────────── */
 .dt-settings-body { overflow-y: auto; }

@@ -11,7 +11,7 @@ import {
   CalendarIcon,
   CheckIcon,
   FocusIcon,
-  GraphIcon,
+  BoardIcon,
   InboxIcon,
   PlusIcon,
   SettingsIcon,
@@ -33,7 +33,7 @@ export const NAV_ITEMS: NavItem[] = [
   { id: "tasks", label: "Tasks", key: "1", Icon: TasksIcon },
   { id: "calendar", label: "Calendar", key: "2", Icon: CalendarIcon },
   { id: "focus", label: "Focus", key: "3", Icon: FocusIcon },
-  { id: "graph", label: "Graph", key: "4", Icon: GraphIcon },
+  { id: "board", label: "Board", key: "4", Icon: BoardIcon },
   { id: "settings", label: "Settings", key: "5", Icon: SettingsIcon, bottom: true },
 ];
 

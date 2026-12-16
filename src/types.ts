@@ -6,7 +6,7 @@
  * `invoke<Task>(...)` asserts, it does not validate. The rest still describe
  * mock data for screens with no backend. */
 
-export type PageId = "tasks" | "calendar" | "focus" | "graph" | "settings";
+export type PageId = "tasks" | "calendar" | "focus" | "board" | "settings";
 
 /** What the tasks screen is showing: one of the sidebar's smart lists, or one
  *  list by name ("Inbox" is the tasks with no list). View state, not data. */
@@ -36,7 +36,8 @@ export interface Task {
   /** RFC3339 UTC stamp written when the task became done; the Completed group
    *  formats it for display. */
   completedAt?: string;
-  /** ids of tasks this one depends on — drawn as graph edges. */
+  /** ids of the tasks that block this one. Open ones make it blocked (see
+   *  `openBlockers` in src/data/board.ts); there is no stored blocked status. */
   dependsOn: string[];
   /** Calendar blocks, ordered by start. Always present — the backend sends an
    *  empty array for a task that has never been scheduled. */
@@ -58,27 +59,6 @@ export interface TaskBlock {
   startAt: string;
   endAt: string;
   tz?: string;
-}
-
-export interface GraphNode {
-  id: string;
-  taskId?: string;
-  label: string;
-  kicker: string;
-  sub?: string;
-  x: number;
-  y: number;
-  width: number;
-  variant: "default" | "selected" | "idea" | "done";
-}
-
-export interface GraphEdge {
-  id: string;
-  from: string;
-  to: string;
-  /** Dashed edges are soft/proposed links. */
-  dashed?: boolean;
-  accent?: boolean;
 }
 
 export type FocusKind = "work" | "short-break" | "long-break";

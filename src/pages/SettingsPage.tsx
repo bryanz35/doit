@@ -137,7 +137,7 @@ function CalendarSettings() {
 
 /** The bindings App.tsx and the screens actually register. */
 const KEYBINDS: [string, string][] = [
-  ["1 – 5", "Tasks, Calendar, Focus, Graph, Settings"],
+  ["1 – 5", "Tasks, Calendar, Focus, Board, Settings"],
   [`${MOD_KEY}K`, "Command palette"],
   ["N", "New task (Tasks)"],
   ["Esc", "Close the palette, the compose row or the task detail"],

@@ -7,7 +7,8 @@ A clean, lightweight TODO desktop app for developers and project managers.
 - Task list
 - Calendar
 - Focus page — pomodoro timer
-- Graph — free whiteboard of draggable task nodes and their dependencies
+- Board — kanban status columns; task dependencies ("blocks") kept for a future
+  LLM agent to organize tasks
 - Settings
 
 **Features**
@@ -37,11 +38,11 @@ what order.
 | Calendar blocks | `task_blocks`, 3 commands | `CalendarPage` Day/Week/Month | Wired; no import |
 | Focus | `focus.rs`, `alarm.rs`, 7 commands | `FocusPage`, palette | Wired; no do-not-disturb |
 | Settings | `settings.rs`, 2 commands | `SettingsPage` | Focus & timers wired; rest mock + placeholders |
-| Graph | none | `GraphPage` | Mock data only |
+| Board | `task_deps`, `set_task_deps` | `BoardPage`, `TaskDetail` deps sections | Wired; status columns, derived blocked, Ctrl+click links |
 | Calendar export | `ics.rs`, 1 command | Settings → Calendars | `.ics` file to Downloads; no live feed |
 
 Tests: `cargo test` has 81 (`tasks` 50, `focus` 21, `ics` 5, `migrations` 3,
-`settings` 2); `npm test` has 11 (`quickadd`, `blocks`, `focusplan`, `instants`).
+`settings` 2); `npm test` has 16 (`quickadd`, `blocks`, `focusplan`, `instants`, `board`).
 
 Schema: `001_tasks`, `002_task_schedule` (`task_blocks`), `003_focus`
 (`focus_sessions`, `focus_interruptions`), `004_settings`, `005_lists`. Next is
@@ -100,8 +101,6 @@ Schema: `001_tasks`, `002_task_schedule` (`task_blocks`), `003_focus`
 
 ## Missing UI
 
-- **Dependencies.** `set_task_deps` exists but has no store function; nothing
-  sets `dependsOn`. The graph needs edge draw/delete.
 - **Reorder gaps.** Dragging rows has no auto-scroll near the list's edges and
   is mouse/pen only (touch scrolls the list). The Table layout cannot reorder.
   A delete pending on its toast is kept if the app closes first.
@@ -113,9 +112,8 @@ Schema: `001_tasks`, `002_task_schedule` (`task_blocks`), `003_focus`
 
 ## Feature work
 
-- **Graph (no backend).** Persist layout (`load_graph`/`save_graph_layout`,
-  `GraphPage.tsx:59`), edge create/delete writing `task_deps`, graph and task
-  list reading one source of truth. Then drop the rest of `mock.ts`.
+- **Board follow-ups.** No status or blocked badge on Tasks list rows (board
+  and detail only). No auto-scroll when dragging near a column's edge.
 - **Calendar export.** (a) the on-demand `.ics` file is done. Left:
   - (b) serve a live feed over localhost HTTP so Google can subscribe — needs a
     background server and a stable token. Settings has no feed URL row until
@@ -131,8 +129,8 @@ Schema: `001_tasks`, `002_task_schedule` (`task_blocks`), `003_focus`
 - **Opaque FK errors.** An unknown id in `set_task_deps`/`set_task_tags`
   surfaces as `"FOREIGN KEY constraint failed"`, not `NotFound`. Targets of
   `set_task_deps` are not validated beyond the FK.
-- **Cycle error text** says "{id} depends on itself" for a cycle of any length,
-  and the whole `task_deps` table is read on every write — fine at this size.
+- **Cycle check** reads the whole `task_deps` table on every write — fine at
+  this size.
 - **`db::open` is untested.** It takes a directory and creates a real file, so
   tests set the pragmas by hand and can drift. Split into `open(dir)` +
   `configure(&conn)`.
@@ -174,8 +172,8 @@ start, `pomodorosDone` shown. Left: do not disturb (see Feature work).
 **P4 — editing.** *Done.* Task detail editing, `TaskPatch` clearing, lists
 table, manual ordering, visible delete with undo.
 
-**P5 — graph.** Persisted layout, edge editing writing `task_deps`, delete
-`mock.ts`.
+**P5 — board.** *Done.* Graph page replaced by a status board; dependencies
+editable from the board (Ctrl+click, `R`) and the detail sheet.
 
 **P6 — ship.** Icon, version, window chrome, window state, tray, test the
 bundle.

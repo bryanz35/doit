@@ -15,17 +15,17 @@ import { Kbd, dueLabel, formatMinutes } from "./primitives";
 import { TitleInput } from "./TitleInput";
 
 export function AddTaskRow({
-  vim = false,
   anchor,
+  list,
   onCreated,
 }: {
-  /** Opened by `o`/`O` on the list: Esc adds what was typed, as leaving
-   *  insert mode keeps the new line in vim, rather than discarding it. */
-  vim?: boolean;
   /** The task this row was opened next to. The new task takes its due date and
    *  list unless the line names its own, so it lands in the same section. */
   anchor?: Task;
-  /** A task was added — also the last one, when Esc adds and closes. */
+  /** The list to file into instead of the tasks screen's scope (INBOX for
+   *  none) — the board passes its own filter. */
+  list?: string;
+  /** A task was added. */
   onCreated?: (task: Task) => void;
 }) {
   const { addTask, setComposeOpen, today, scope } = useApp();
@@ -39,7 +39,7 @@ export function AddTaskRow({
     const own = parseQuickAdd(draft, today);
     return anchor && !own.dueGiven ? `${draft} @${anchor.due ?? "someday"}` : draft;
   }, [draft, today, anchor]);
-  const scopeList = anchor ? anchor.list : scope.kind === "list" ? scope.name : undefined;
+  const scopeList = anchor ? anchor.list : list ?? (scope.kind === "list" ? scope.name : undefined);
   const defaultList = scopeList === INBOX ? undefined : scopeList;
   const parsed = useMemo(() => parseQuickAdd(line, today), [line, today]);
 
@@ -48,21 +48,13 @@ export function AddTaskRow({
     setComposeOpen(false);
   };
 
-  const submit = async (closeAfter = false) => {
-    if (busy) return;
-    if (!parsed.title) {
-      if (closeAfter) close();
-      return;
-    }
+  const submit = async () => {
+    if (busy || !parsed.title) return;
     setBusy(true);
     const created = await addTask(line, defaultList);
     setBusy(false);
     if (!created) return;
     onCreated?.(created);
-    if (closeAfter) {
-      close();
-      return;
-    }
     // Adding several in a row is the common case, so the field clears and keeps
     // focus rather than closing. Escape (or blurring an empty field) closes it.
     setDraft("");
@@ -88,7 +80,9 @@ export function AddTaskRow({
           /* Enter is vim's newline: add, then keep composing (under the new
              task, for `o`/`O`). */
           onEnter={() => void submit()}
-          onEscape={() => (vim ? void submit(true) : close())}
+          /* Esc throws away what was typed — on the list's `o`/`O` row and
+             the board's columns alike; Enter is the only way to add. */
+          onEscape={close}
           /* Only an abandoned empty row closes itself. Blurring with text in it
              (clicking a row, alt-tabbing) must not silently commit or discard
              what was typed. */
@@ -96,11 +90,9 @@ export function AddTaskRow({
             if (!draft.trim()) close();
           }}
         />
-        {!vim && (
-          <span className="dt-add-hint">
-            <Kbd>↵</Kbd> add <Kbd>Esc</Kbd> close
-          </span>
-        )}
+        <span className="dt-add-hint">
+          <Kbd>↵</Kbd> add <Kbd>Esc</Kbd> close
+        </span>
       </form>
 
       {/* The echo only earns its line once there is something to echo. */}

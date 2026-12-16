@@ -284,7 +284,6 @@ export function TasksPage() {
     const at = beside ?? anchor;
     return (
       <AddTaskRow
-        vim
         anchor={at}
         onCreated={(task) => {
           // It inherited the anchor's date and list, so it is in the anchor's
@@ -695,8 +694,8 @@ function EmptyState({ title }: { title: string }) {
           Start a pomodoro on anything
         </button>
         <Kbd>g4</Kbd>
-        <button type="button" className="dt-btn dt-btn-plain empty-link" onClick={() => setPage("graph")}>
-          Open the graph
+        <button type="button" className="dt-btn dt-btn-plain empty-link" onClick={() => setPage("board")}>
+          Open the board
         </button>
       </div>
     </div>

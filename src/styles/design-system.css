@@ -378,7 +378,7 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .dt-field-value { margin-left: auto; color: var(--label-secondary); text-align: right; }
 .dt-field-value.dt-overdue { color: var(--danger); }
 .dt-blocks-head { display: flex; align-items: baseline; padding: 0 4px 4px; font: 600 11px/14px var(--font-sans); color: var(--label-secondary); }
-.dt-blocks-head span:last-child { margin-left: auto; font-weight: 400; }
+.dt-blocks-head span + span { margin-left: auto; font-weight: 400; }
 .dt-block-line { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--separator); font-size: 13px; }
 .dt-block-line:last-child { border-bottom: 0; }
 .dt-block-line .dt-bar { width: 3px; align-self: stretch; margin: 8px 0; border-radius: 2px; background: var(--c, var(--accent)); }
@@ -642,36 +642,35 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .dt-form-row > :last-child { margin-left: auto; }
 .dt-form-stack { padding: 10px 12px; border-bottom: 1px solid var(--separator); }
 
-/* graph — a dotted canvas of rounded task cards */
-.dt-graph {
-  position: relative; overflow: hidden; background-color: var(--window-bg);
-  background-image: radial-gradient(circle, var(--separator) 1px, transparent 1.5px);
-  background-size: 20px 20px;
+/* board — status columns of rounded task cards. The card's left bar is its
+   list colour; data-link outlines what the selected card is linked to. */
+.dt-board { display: flex; gap: 12px; align-items: flex-start; }
+.dt-board-col {
+  flex: 1 0 240px; max-width: 340px; max-height: 100%; display: flex; flex-direction: column;
+  padding: 12px 4px 8px; border-radius: var(--radius-lg); background: var(--grouped-bg);
 }
-.dt-graph-edges { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-.dt-edge { fill: none; stroke: var(--control-border); stroke-width: 1.5; }
-.dt-edge-soft { stroke-dasharray: 5 5; }
-.dt-edge-hot { stroke: var(--accent); stroke-width: 2; }
-.dt-node {
-  position: absolute; padding: 8px 12px 9px 14px; border-radius: var(--radius-md);
+.dt-board-col-drop { background: var(--selected-fill); }
+.dt-board-head { display: flex; align-items: baseline; padding: 0 12px 6px; font: 600 13px/18px var(--font-sans); }
+.dt-board-head .dt-count { margin-left: auto; font-weight: 400; color: var(--label-secondary); }
+/* padded so a card's ring and outline are not clipped by the scroll */
+.dt-board-cards { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 4px 8px; }
+.dt-card {
+  position: relative; flex: none; padding: 8px 10px 9px 14px; border-radius: var(--radius-md);
   background: var(--raised-bg); box-shadow: var(--shadow-thumb); cursor: grab; user-select: none; touch-action: none; overflow: hidden;
 }
-.dt-node::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--c, var(--list-gray)); }
-.dt-node-status { font: 600 10px/12px var(--font-sans); letter-spacing: .02em; color: var(--label-secondary); }
-.dt-node-title { margin-top: 2px; font: 600 13px/17px var(--font-sans); color: var(--label); }
-.dt-node-sub { margin-top: 3px; font-size: 11px; line-height: 14px; color: var(--label-secondary); }
-.dt-node[aria-selected="true"] { box-shadow: 0 0 0 2px var(--accent), var(--shadow-popover); }
-.dt-node[aria-selected="true"] .dt-node-status { color: var(--accent); }
-.dt-node-blocked .dt-node-status { color: var(--danger); }
-.dt-node-done .dt-node-title { color: var(--label-secondary); text-decoration: line-through; font-weight: 400; }
-.dt-node-idea { background: transparent; box-shadow: inset 0 0 0 1.5px var(--control-border); }
-.dt-node-idea::before { display: none; }
-.dt-port { position: absolute; top: 50%; width: 10px; height: 10px; margin-top: -5px; border-radius: var(--radius-full); background: var(--raised-bg); box-shadow: inset 0 0 0 2px var(--accent); }
+.dt-card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--c, var(--list-gray)); }
+.dt-card-title { font: 500 13px/17px var(--font-sans); color: var(--label); overflow-wrap: anywhere; }
+.dt-card-meta { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 3px; font-size: 11px; line-height: 14px; color: var(--label-secondary); }
+.dt-card-meta .dt-overdue { color: var(--danger); }
+.dt-card-effort { display: inline-flex; align-items: center; gap: 3px; }
+.dt-card-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.dt-card[aria-selected="true"] { box-shadow: 0 0 0 2px var(--accent), var(--shadow-popover); }
+.dt-card[data-link="blocker"] { box-shadow: 0 0 0 2px var(--danger), var(--shadow-thumb); }
+.dt-card[data-link="dependent"] { box-shadow: 0 0 0 2px var(--control-border), var(--shadow-thumb); }
+.dt-card[data-link="from"] { outline: 2px dashed var(--accent); outline-offset: 2px; }
+.dt-card-done .dt-card-title { color: var(--label-secondary); text-decoration: line-through; font-weight: 400; }
 .dt-float {
   position: absolute; display: flex; align-items: center; gap: 6px; padding: 6px 10px;
   background: var(--raised-bg); border-radius: var(--radius-md); box-shadow: var(--shadow-popover); font-size: 11px; color: var(--label-secondary);
 }
 .dt-float .dt-seg { padding: 2px; }
-.dt-zoom { padding: 3px; gap: 0; }
-.dt-zoom .dt-btn-icon { width: 26px; height: 24px; }
-.dt-zoom-value { min-width: 44px; text-align: center; font: 500 12px/16px var(--font-sans); color: var(--label); font-variant-numeric: tabular-nums; }

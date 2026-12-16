@@ -565,9 +565,10 @@ pub fn set_task_deps(conn: &mut Connection, id: &str, depends_on: &[String]) -> 
     }
     let edges = collect_pairs(&tx, "SELECT task_id, depends_on_id FROM task_deps")?;
     if reaches(&edges, id, id) {
-        return Err(AppError::Invalid(format!(
-            "Cycle in dependencies: {id} depends on itself"
-        )));
+        // Shown as-is in the app's banner, so no ids.
+        return Err(AppError::Invalid(
+            "That link would make a loop: a task would end up waiting on itself".into(),
+        ));
     }
     tx.commit()?;
     get_task(conn, id)

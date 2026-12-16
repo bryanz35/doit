@@ -74,6 +74,12 @@ interface AppState {
   addTask: (input: string, list?: string) => Promise<Task | null>;
   updateTask: (id: string, patch: TaskPatch) => void;
   setTaskTags: (id: string, tags: string[]) => void;
+  /** Replace what `id` depends on (the tasks that block it). Resolves false,
+   *  with `error` set, when the backend refuses — a cycle, say. */
+  setTaskDeps: (id: string, dependsOn: string[]) => Promise<boolean>;
+  /** Reverse one link: `blocker` blocks `blocked` becomes the other way round.
+   *  The original is put back if the reversed link is refused. */
+  flipDep: (blocker: string, blocked: string) => Promise<boolean>;
   /** Hides the tasks at once and deletes them when the undo toast expires. */
   deleteTasks: (ids: string[]) => void;
   /** Put a task directly before or after another in the manual order. */
@@ -128,7 +134,7 @@ interface AppState {
 
 const AppContext = createContext<AppState | null>(null);
 
-const PAGES: PageId[] = ["tasks", "calendar", "focus", "graph", "settings"];
+const PAGES: PageId[] = ["tasks", "calendar", "focus", "board", "settings"];
 
 function pageFromHash(): PageId {
   const hash = window.location.hash.replace("#", "");
@@ -301,6 +307,51 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
     },
     [merge],
+  );
+
+  const setTaskDeps = useCallback(
+    async (id: string, dependsOn: string[]) => {
+      try {
+        merge(await invoke<Task>("set_task_deps", { id, dependsOn }));
+        setError(null);
+        return true;
+      } catch (err) {
+        setError(messageOf(err));
+        return false;
+      }
+    },
+    [merge],
+  );
+
+  const flipDep = useCallback(
+    async (blocker: string, blocked: string) => {
+      const was = tasks.find((t) => t.id === blocked)?.dependsOn ?? [];
+      const other = tasks.find((t) => t.id === blocker)?.dependsOn ?? [];
+      // Out first: the backend refuses the pair both ways round as a cycle.
+      try {
+        merge(
+          await invoke<Task>("set_task_deps", { id: blocked, dependsOn: was.filter((id) => id !== blocker) }),
+        );
+      } catch (err) {
+        setError(messageOf(err));
+        return false;
+      }
+      try {
+        merge(await invoke<Task>("set_task_deps", { id: blocker, dependsOn: [...other, blocked] }));
+        setError(null);
+        return true;
+      } catch (err) {
+        setError(messageOf(err));
+        try {
+          merge(await invoke<Task>("set_task_deps", { id: blocked, dependsOn: was }));
+        } catch {
+          // The refusal above is the message worth showing; refresh() would
+          // show what actually stuck.
+        }
+        return false;
+      }
+    },
+    [tasks, merge],
   );
 
   // Deferred rather than undone: a deleted row takes its blocks and edges with
@@ -588,6 +639,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       addTask,
       updateTask,
       setTaskTags,
+      setTaskDeps,
+      flipDep,
       deleteTasks,
       moveTask,
       createList,
@@ -629,6 +682,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       addTask,
       updateTask,
       setTaskTags,
+      setTaskDeps,
+      flipDep,
       deleteTasks,
       moveTask,
       createList,

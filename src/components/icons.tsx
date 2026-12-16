@@ -46,11 +46,11 @@ export const FocusIcon = (props: IconProps) => (
   </Svg>
 );
 
-export const GraphIcon = (props: IconProps) => (
+export const BoardIcon = (props: IconProps) => (
   <Svg {...props}>
-    <rect x="3" y="3" width="6" height="6" rx="1.5" />
-    <rect x="15" y="15" width="6" height="6" rx="1.5" />
-    <path d="M9 6h6a3 3 0 0 1 3 3v6" />
+    <rect x="3" y="4" width="5" height="16" rx="1.5" />
+    <rect x="9.5" y="4" width="5" height="10" rx="1.5" />
+    <rect x="16" y="4" width="5" height="13" rx="1.5" />
   </Svg>
 );
 

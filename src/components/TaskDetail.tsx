@@ -10,16 +10,19 @@
  *  Every field edits in place, Reminders-style: it shows the value, holds a
  *  draft while focused, and saves on Enter, Esc or blur (`SheetInput`). The
  *  due and estimate fields take the same words as quick-add's `@` and `=`;
- *  the calendar button beside Due is the app's own month popover. */
+ *  the calendar button beside Due is the app's own month popover. Blocked by /
+ *  Blocks list the task's dependencies both ways and add one with a type-to-
+ *  find picker — the only place outside the board's Ctrl+click to link tasks. */
 
 import { useRef, useState, type KeyboardEvent } from "react";
 import { useApp } from "../data/store";
-import type { Task, TaskBlock } from "../types";
+import type { Task, TaskBlock, TaskStatus } from "../types";
 import { INBOX, listColor } from "../data/scope";
 import { parseDue, parseEstimate } from "../data/quickadd";
 import { Kbd, dueLabel, formatMinutes } from "./primitives";
 import { DatePicker } from "./DatePicker";
 import { clockOf, durationMinutes, fromInstant } from "../data/instants";
+import { COLUMNS, columnOf } from "../data/board";
 
 /** "Mon 29 Sep · 09:00–10:30" — the block in the reader's own zone, whatever
  *  zone it was authored in. */
@@ -39,8 +42,19 @@ export function TaskDetail({
   task: Task;
   variant?: "pane" | "modal";
 }) {
-  const { selectTask, setPage, page, deleteBlock, deleteTasks, updateTask, setTaskTags, lists, today } =
-    useApp();
+  const {
+    tasks,
+    selectTask,
+    setPage,
+    page,
+    deleteBlock,
+    deleteTasks,
+    updateTask,
+    setTaskTags,
+    setTaskDeps,
+    lists,
+    today,
+  } = useApp();
   const blockedMinutes = task.blocks.reduce(
     (sum, block) => sum + durationMinutes(block.startAt, block.endAt),
     0,
@@ -50,6 +64,10 @@ export function TaskDetail({
   // The select needs an option for whatever the task holds, even if the list
   // read has not caught up with it yet.
   const listOptions = task.list && !lists.includes(task.list) ? [...lists, task.list] : lists;
+  const blockers = tasks.filter((t) => task.dependsOn.includes(t.id));
+  const dependents = tasks.filter((t) => t.dependsOn.includes(task.id));
+  // Linking to a done task would block nothing, so the pickers offer open ones.
+  const open = tasks.filter((t) => t.status !== "done" && t.id !== task.id);
 
   const body = (
     <aside
@@ -92,6 +110,21 @@ export function TaskDetail({
       />
 
       <div className="dt-group">
+        <div className="dt-field">
+          <span className="dt-field-label">Status</span>
+          <select
+            className="task-sheet-input task-sheet-select"
+            aria-label="Status"
+            value={columnOf(task.status)}
+            onChange={(event) => patch({ status: event.currentTarget.value as TaskStatus })}
+          >
+            {COLUMNS.map((column) => (
+              <option key={column.status} value={column.status}>
+                {column.label}
+              </option>
+            ))}
+          </select>
+        </div>
         <div className="dt-field">
           <span className="dt-field-label">Due</span>
           <SheetInput
@@ -165,11 +198,28 @@ export function TaskDetail({
             ))}
           </select>
         </div>
-        <div className="dt-field">
-          <span className="dt-field-label">Graph</span>
-          <span className="dt-field-value">{task.dependsOn.length} linked nodes</span>
-        </div>
       </div>
+
+      <DepList
+        label="Blocked by"
+        linked={blockers}
+        candidates={open.filter((t) => !task.dependsOn.includes(t.id))}
+        onAdd={(id) => setTaskDeps(task.id, [...task.dependsOn, id])}
+        onRemove={(id) => setTaskDeps(task.id, task.dependsOn.filter((dep) => dep !== id))}
+      />
+      <DepList
+        label="Blocks"
+        linked={dependents}
+        candidates={open.filter((t) => !t.dependsOn.includes(task.id))}
+        onAdd={(id) => {
+          const other = tasks.find((t) => t.id === id);
+          if (other) setTaskDeps(id, [...other.dependsOn, task.id]);
+        }}
+        onRemove={(id) => {
+          const other = tasks.find((t) => t.id === id);
+          if (other) setTaskDeps(id, other.dependsOn.filter((dep) => dep !== task.id));
+        }}
+      />
 
       <div>
         <div className="dt-blocks-head">
@@ -215,9 +265,6 @@ export function TaskDetail({
           </span>
         ))}
         <TagAdder onAdd={(tag) => setTaskTags(task.id, [...task.tags, tag])} />
-        {task.dependsOn.length > 0 && (
-          <span className="dt-tag dt-tag-accent">blocked by {task.dependsOn.length}</span>
-        )}
       </div>
 
       <div className="dt-sheet-actions">
@@ -355,5 +402,126 @@ function TagAdder({ onAdd }: { onAdd: (tag: string) => void }) {
         }
       }}
     />
+  );
+}
+
+/** One direction of the task's dependencies: the linked tasks (click one to
+ *  open it, × to unlink) and a picker to link another. */
+function DepList({
+  label,
+  linked,
+  candidates,
+  onAdd,
+  onRemove,
+}: {
+  label: string;
+  linked: Task[];
+  candidates: Task[];
+  onAdd: (id: string) => void;
+  onRemove: (id: string) => void;
+}) {
+  const { selectTask } = useApp();
+  return (
+    <div>
+      <div className="dt-blocks-head">
+        <span>
+          {label.toUpperCase()} · {linked.length}
+        </span>
+      </div>
+      <div className="dt-group">
+        {linked.map((t) => (
+          <div className="dt-block-line" key={t.id} data-color={listColor(t.list)}>
+            <span className="dt-bar" />
+            <button
+              type="button"
+              className={t.status === "done" ? "task-sheet-link dt-done" : "task-sheet-link"}
+              onClick={() => selectTask(t.id)}
+            >
+              {t.title}
+            </button>
+            <button
+              type="button"
+              className="dt-btn dt-btn-icon"
+              aria-label={`Unlink ${t.title}`}
+              onClick={() => onRemove(t.id)}
+            >
+              ×
+            </button>
+          </div>
+        ))}
+        <TaskPicker label={`Add to ${label.toLowerCase()}`} candidates={candidates} onPick={onAdd} />
+      </div>
+    </div>
+  );
+}
+
+/** "+ add…": typing filters `candidates` by title into the lines below it;
+ *  ↑/↓ move the highlight, Enter or a click picks, Esc leaves. In the sheet's
+ *  flow rather than a popover, so the sheet's scroll cannot clip it. */
+function TaskPicker({
+  label,
+  candidates,
+  onPick,
+}: {
+  label: string;
+  candidates: Task[];
+  onPick: (id: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [at, setAt] = useState(0);
+  const needle = query.trim().toLowerCase();
+  const matches = needle
+    ? candidates.filter((t) => t.title.toLowerCase().includes(needle)).slice(0, 6)
+    : [];
+  const pick = (t: Task) => {
+    onPick(t.id);
+    setQuery("");
+    setAt(0);
+  };
+  return (
+    <>
+      <div className="dt-block-line">
+        <input
+          className="task-sheet-input task-sheet-pick"
+          aria-label={label}
+          placeholder="+ add…"
+          value={query}
+          onChange={(event) => {
+            setQuery(event.currentTarget.value);
+            setAt(0);
+          }}
+          onBlur={() => setQuery("")}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+              event.preventDefault();
+              const by = event.key === "ArrowDown" ? 1 : -1;
+              setAt((i) => Math.max(0, Math.min(matches.length - 1, i + by)));
+            } else if (event.key === "Enter") {
+              event.preventDefault();
+              if (matches[at]) pick(matches[at]);
+            } else if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              event.currentTarget.blur();
+            }
+          }}
+        />
+      </div>
+      {matches.map((t, i) => (
+        <button
+          type="button"
+          key={t.id}
+          className="dt-block-line task-sheet-match"
+          data-active={i === at || undefined}
+          // A press would blur the field, which empties the query and the
+          // matches before the click lands.
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => pick(t)}
+        >
+          {t.title}
+        </button>
+      ))}
+    </>
   );
 }

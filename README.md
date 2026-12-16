@@ -1,14 +1,14 @@
 # DOIT
 
 A lightweight TODO desktop app for developers and project managers. Tasks,
-calendar, a pomodoro focus timer, and a dependency graph — in one small native
+calendar, a pomodoro focus timer, and a kanban board that tracks what blocks what — in one small native
 window, with everything stored locally.
 
 Built with [Tauri 2](https://tauri.app) (Rust backend) + React 19 + TypeScript.
 
 > **Status: work in progress.** Tasks and calendar scheduling are real and
 > persist in SQLite. The focus timer and settings have a tested backend that
-> their screens don't call yet, and the graph is still mock data. See
+> their screens don't call yet. See
 > `project-plan.md` for the full roadmap.
 
 ## Screens
@@ -18,7 +18,7 @@ Built with [Tauri 2](https://tauri.app) (Rust backend) + React 19 + TypeScript.
 | **Tasks** | Smart lists, list and table views, quick-add, vim keys, detail pane | Live |
 | **Calendar** | Day / week / month; drag tasks onto the grid to block out time, move, copy, resize | Live |
 | **Focus** | Pomodoro timer with interruption logging | Backend done, page mock |
-| **Graph** | Whiteboard of draggable task nodes showing what blocks what | Mock |
+| **Board** | Kanban status columns; Ctrl+click two cards to link a dependency, blocked cards flagged | Live |
 | **Settings** | Calendar accounts, export, app preferences | Backend done, page mock |
 
 Press `1`–`5` to switch pages (`g1`–`g5` on the task list, where digits are vim
@@ -58,7 +58,7 @@ talks to the backend only through `invoke("command_name", args)`. The backend
 ```
 src/
   data/store.tsx     app state — the only file that calls invoke
-  data/mock.ts       graph + calendar-account placeholders, until those have a backend
+  data/mock.ts       calendar-account placeholders, until those have a backend
   types.ts           shapes both sides agree on
   pages/             one file per screen
   components/        shared UI (task detail, palette, rail)
@@ -84,5 +84,5 @@ No account, no server, no sync.
 ## Roadmap
 
 Wire the focus and settings screens → task editing → calendar `.ics` export →
-persisted graph → packaged release. Later: ICS import, an LLM command API, and
+kanban board → packaged release. Later: ICS import, an LLM command API, and
 Linux dotfile integration. Details and current state in `project-plan.md`.
