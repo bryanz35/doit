@@ -105,10 +105,6 @@ Schema: `001_tasks`, `002_task_schedule` (`task_blocks`), `003_focus`
   is mouse/pen only (touch scrolls the list). The Table layout cannot reorder.
   A delete pending on its toast is kept if the app closes first.
 - **Calendar sync badge** (`CalendarPage.tsx:808`) is a stub.
-- **Number operators setting.** Task-list number keybinds need a `g` prefix so
-  vim counts like `2j` work. User feedback: add a Settings toggle "number
-  operators on the task list", default **off**. When on, bare digits switch
-  tabs (no `g`), and counts like `2j` stop working. Not implemented yet.
 
 ## Feature work
 

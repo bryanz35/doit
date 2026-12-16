@@ -21,8 +21,7 @@ Built with [Tauri 2](https://tauri.app) (Rust backend) + React 19 + TypeScript.
 | **Board** | Kanban status columns; Ctrl+click two cards to link a dependency, blocked cards flagged | Live |
 | **Settings** | Calendar accounts, export, app preferences | Backend done, page mock |
 
-Press `1`–`5` to switch pages (`g1`–`g5` on the task list, where digits are vim
-counts); the command palette is `Cmd/Ctrl+K`.
+Press `1`–`5` to switch pages; the command palette is `Cmd/Ctrl+K`.
 
 Quick-add takes one line: `Write report @2026-11-02 #work /Inbox =45m`
 (`@` due, `#` tag, `/` list, `=` estimate).

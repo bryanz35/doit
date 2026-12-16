@@ -13,7 +13,6 @@ import { CheckBox, Kbd, MOD_KEY, Segmented, dueLabel, formatMinutes } from "../c
 import { AddTaskButton, AddTaskRow } from "../components/AddTaskRow";
 import { TaskDetail } from "../components/TaskDetail";
 import { TitleInput } from "../components/TitleInput";
-import { NAV_ITEMS } from "../components/Rail";
 import { parseListKeys, type ListCommand } from "../data/vimlist";
 import { CheckIcon, InfoIcon, PlusIcon } from "../components/icons";
 
@@ -57,7 +56,6 @@ export function TasksPage() {
     setComposeOpen,
     scope,
     setScope,
-    setPage,
     taskById,
     updateTask,
     deleteTasks,
@@ -144,8 +142,7 @@ export function TasksPage() {
 
   // Vim keys on the list (data/vimlist.ts). Global keybinds live in App.tsx,
   // but these are this screen's own: the shell only routes to the page, it does
-  // not know the rows exist. The shell leaves 1–5 alone here, so digits are
-  // counts and `g1`…`g5` switch pages instead.
+  // not know the rows exist. No counts, so digits stay the shell's page keys.
   useEffect(() => {
     const run = (command: ListCommand) => {
       const shown = selected && ordered.includes(selected) ? selected : undefined;
@@ -159,17 +156,8 @@ export function TasksPage() {
           else select(command.by > 0 ? command.by - 1 : ordered.length + command.by);
           break;
         case "goto":
-          select(command.index === "last" ? ordered.length - 1 : command.index);
+          select(command.index === "last" ? ordered.length - 1 : 0);
           break;
-        case "page": {
-          const nav = NAV_ITEMS.find((item) => item.key === command.key);
-          if (!nav) break;
-          // Same as the shell: never unmount a page under a focus ring.
-          const el = document.activeElement;
-          if (el instanceof HTMLElement && el !== document.body) el.blur();
-          setPage(nav.id);
-          break;
-        }
         case "open":
           setComposeAt({ anchorId: shown?.id, where: command.where });
           setComposeOpen(true);
@@ -191,16 +179,11 @@ export function TasksPage() {
           if (!shown) break;
           const here = ordered.indexOf(shown);
           const last = ordered.length - 1;
-          const { span, count } = command;
-          // `dj`/`dk` past either end does nothing, as in vim; `dd` with a
-          // count runs out at the end instead.
-          if ((span === "down" && here + count > last) || (span === "up" && here - count < 0)) break;
-          const from = span === "up" ? here - count : span === "first" ? 0 : here;
-          const to =
-            span === "line" ? Math.min(last, here + count - 1)
-            : span === "down" ? here + count
-            : span === "last" ? last
-            : here;
+          const { span } = command;
+          // `dj`/`dk` past either end does nothing, as in vim.
+          if ((span === "down" && here === last) || (span === "up" && here === 0)) break;
+          const from = span === "up" ? here - 1 : span === "first" ? 0 : here;
+          const to = span === "down" ? here + 1 : span === "last" ? last : here;
           selectTask((ordered[to + 1] ?? ordered[from - 1])?.id ?? null);
           deleteTasks(ordered.slice(from, to + 1).map((task) => task.id));
           break;
@@ -224,12 +207,11 @@ export function TasksPage() {
         case "toggle": {
           if (!shown) break;
           const here = ordered.indexOf(shown);
-          const flipped = ordered.slice(here, here + command.count);
           // A toggled task leaves its place (or the list, under a filter), so
           // the selection moves on to whatever followed it.
-          const next = ordered[here + flipped.length] ?? ordered[here - 1];
+          const next = ordered[here + 1] ?? ordered[here - 1];
           if (next) selectTask(next.id);
-          for (const task of flipped) toggleTask(task.id);
+          toggleTask(shown.id);
           break;
         }
       }
@@ -240,7 +222,7 @@ export function TasksPage() {
       if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT")) return;
       if (paletteOpen || !loaded || event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.key === "Escape") {
-        // Drop a half-typed count, and let the shell close whatever is open.
+        // Drop half-typed keys, and let the shell close whatever is open.
         pendingKeys.current = [];
         return;
       }
@@ -267,7 +249,6 @@ export function TasksPage() {
     undo,
     paletteOpen,
     loaded,
-    setPage,
     setComposeOpen,
   ]);
 
